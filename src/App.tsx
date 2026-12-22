@@ -222,7 +222,22 @@ export default function App() {
     sectionId: string;
     barId: string;
   } | null>(null);
-  const [barEditorMode, setBarEditorMode] = useState<BarEditorMode>('chords');
+  const [barEditorMode, setBarEditorMode] = useState<BarEditorMode>(() => {
+    try {
+      const saved = localStorage.getItem('chordbook_bar_editor_mode_v1');
+      return saved === 'cues' ? 'cues' : 'chords';
+    } catch {
+      return 'chords';
+    }
+  });
+  const handleChangeBarEditorMode = useCallback((next: BarEditorMode) => {
+    setBarEditorMode(next);
+    try {
+      localStorage.setItem('chordbook_bar_editor_mode_v1', next);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
   const [showMetronomeModal, setShowMetronomeModal] = useState(false);
   const [showExportAudioModal, setShowExportAudioModal] = useState(false);
   const [cueLibraryVersion, setCueLibraryVersion] = useState(0);
@@ -927,7 +942,6 @@ export default function App() {
           activeSectionId={currentStep?.sectionId || null}
           activeDisplayBarNumber={currentStep?.displayBarNumber || null}
           barEditorMode={barEditorMode}
-          onChangeBarEditorMode={setBarEditorMode}
           onBack={() => setScreen('sheets')}
           onSaveSong={handleSaveSong}
           onOpenExportAudio={() => setShowExportAudioModal(true)}
@@ -1297,6 +1311,7 @@ export default function App() {
           songBpm={editingSection.bpm ?? activeSong.bpm}
           songTimeSignature={editingSection.meter ?? activeSong.timeSignature}
           mode={barEditorMode}
+          onChangeMode={handleChangeBarEditorMode}
           libraryVersion={cueLibraryVersion}
           sectionRepeat={Boolean(editingSection.repeat)}
           sectionRepeatCount={editingSection.repeatCount ?? 2}

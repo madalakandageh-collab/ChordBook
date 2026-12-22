@@ -833,6 +833,53 @@ export function formatBarChordsSummary(
   return formatChordDisplay(transposeChord(bar.chord ?? '-', semitones, targetKey));
 }
 
+export interface PrintableBarChord {
+  tokens: string[];
+  text: string;
+  isSplit: boolean;
+}
+
+export function formatBarPrintChords(
+  bar: Bar | null | undefined,
+  semitones = 0,
+  targetKey?: string
+): PrintableBarChord {
+  if (!bar) return { tokens: ['-'], text: '-', isSplit: false };
+  if (hasBeatSplits(bar) && bar.beatChords) {
+    const tokens = bar.beatChords
+      .map((c) => {
+        const clean = typeof c === 'string' ? c.trim() : '';
+        if (!clean || clean === '-') return null;
+        return formatChordDisplay(transposeChord(clean, semitones, targetKey));
+      })
+      .filter((t): t is string => Boolean(t));
+    if (tokens.length > 0) {
+      return {
+        tokens,
+        text: tokens.join(' / '),
+        isSplit: tokens.length > 1,
+      };
+    }
+  }
+  const single = formatChordDisplay(transposeChord(bar.chord ?? '-', semitones, targetKey));
+  const printable = single === '—' ? '-' : single;
+  if (printable.includes(' · ')) {
+    const parts = printable.split(' · ').map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) {
+      return {
+        tokens: parts,
+        text: parts.join(' / '),
+        isSplit: parts.length > 1,
+      };
+    }
+  }
+  return {
+    tokens: [printable],
+    text: printable,
+    isSplit: false,
+  };
+}
+
 export function sanitizeSongForLightweightJson(song: Song): Song {
   const normalized = normalizeSong(song);
   return {

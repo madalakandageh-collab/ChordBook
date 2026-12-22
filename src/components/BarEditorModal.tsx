@@ -20,6 +20,7 @@ interface BarEditorModalProps {
   songBpm: number;
   songTimeSignature: string;
   mode: BarEditorMode;
+  onChangeMode: (mode: BarEditorMode) => void;
   libraryVersion?: number;
   sectionRepeat?: boolean;
   sectionRepeatCount?: number;
@@ -105,6 +106,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
   songBpm,
   songTimeSignature,
   mode,
+  onChangeMode,
   libraryVersion,
   sectionRepeat,
   sectionRepeatCount = 2,
@@ -220,8 +222,45 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
           <div className="w-10 h-1 rounded-full bg-[var(--drag-handle)]" />
         </div>
 
+        {/* Persistent Global Mode Toggle at very top of Bar Editor */}
+        <div className="px-5 pt-2 pb-2.5 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)]/60 shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={mode === 'cues'}
+            onClick={() => onChangeMode(mode === 'cues' ? 'chords' : 'cues')}
+            className={`inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border text-xs font-medium transition shadow-xs ${
+              mode === 'cues'
+                ? 'bg-[var(--accent-amber-tint)] border-[#E5A958] text-[var(--accent-amber-text)]'
+                : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            <span>Cues &amp; Settings</span>
+            <span
+              className={`w-9 h-5 rounded-full p-0.5 transition flex items-center ${
+                mode === 'cues' ? 'bg-[#E5A958]' : 'bg-[var(--border-subtle)]'
+              }`}
+            >
+              <span
+                className={`w-4 h-4 rounded-full bg-[var(--switch-knob)] shadow-xs transition-transform ${
+                  mode === 'cues' ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Bar Editor"
+            className="w-9 h-9 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center transition"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
         {/* Sticky Modal Header */}
-        <div className="px-5 pb-3.5 flex items-start justify-between border-b border-[var(--border-subtle)] shrink-0">
+        <div className="px-5 py-3 flex items-center justify-between border-b border-[var(--border-subtle)] shrink-0">
           <div>
             <div className="flex items-center gap-2.5">
               <h2 className="font-serif-display text-[26px] font-bold text-[var(--text-primary)] leading-tight">
@@ -241,14 +280,6 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
               {safeSectionName} · {effectiveTempo} bpm · {effectiveMeter}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Bar Editor"
-            className="w-10 h-10 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
         {/* Scrollable Content */}

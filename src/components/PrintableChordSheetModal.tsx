@@ -3,12 +3,12 @@ import { createPortal } from 'react-dom';
 import { Check, Download, Loader2, Printer, X } from 'lucide-react';
 import type { Bar, Section, Song } from '../types';
 import {
-  formatBarChordsSummary,
+  formatBarPrintChords,
   formatLastBarCuePassPrintBadge,
+  splitSlashChord,
   transposeKey,
 } from '../utils/chords';
 import { downloadSongChordSheetPdf } from '../utils/pdfExport';
-import { ChordDisplay } from './ChordDisplay';
 
 interface PrintableChordSheetModalProps {
   song: Song;
@@ -23,6 +23,97 @@ function chunkBars(bars: Bar[] | undefined | null, size = 4): Bar[][] {
   }
   return rows;
 }
+
+function getPrintChordSizeClass(
+  text: string,
+  tokenCount: number,
+  hasRepeatSuffix: boolean
+): string {
+  const len = text.length + (hasRepeatSuffix ? 3 : 0);
+  if (tokenCount >= 4) {
+    return len > 16 ? 'text-[6.8px] tracking-tighter' : 'text-[7.5px] tracking-tighter';
+  }
+  if (tokenCount === 3) {
+    if (len > 14) return 'text-[7.2px] tracking-tighter';
+    if (len > 11) return 'text-[8px] tracking-tighter';
+    return 'text-[8.5px] tracking-tighter';
+  }
+  if (tokenCount === 2) {
+    if (len > 12) return 'text-[7.5px] tracking-tighter';
+    if (len > 9) return 'text-[8.5px] tracking-tighter';
+    if (len > 6) return 'text-[9.5px] tracking-tight';
+    return 'text-[10.5px] tracking-tight';
+  }
+  if (len > 7) return 'text-[8.5px] tracking-tighter';
+  if (len > 5) return 'text-[9.5px] tracking-tight';
+  if (len > 3) return 'text-[11px] tracking-tight';
+  return 'text-[12.5px]';
+}
+
+interface PrintableChordTextProps {
+  tokens: string[];
+  text: string;
+  isSplit: boolean;
+  barRepeat: number;
+}
+
+const PrintableChordText: React.FC<PrintableChordTextProps> = ({
+  tokens,
+  text,
+  isSplit,
+  barRepeat,
+}) => {
+  const hasRepeat = barRepeat > 1;
+  const sizeClass = getPrintChordSizeClass(text, tokens.length, hasRepeat);
+
+  if (!isSplit) {
+    const single = tokens[0] ?? '-';
+    const { main, bass } = splitSlashChord(single);
+    return (
+      <span
+        className={`inline-flex items-center justify-center flex-nowrap whitespace-nowrap leading-none font-bold text-[#111827] ${sizeClass}`}
+      >
+        {bass ? (
+          <span className="inline-flex items-center whitespace-nowrap">
+            <span>{main}</span>
+            <span className="print-bass-badge inline-flex items-center justify-center rounded-full bg-[#FACC15] text-[#111827] font-sans font-bold leading-none h-[13px] min-w-[13px] px-[3px] text-[8px] -mt-1 ml-[1px] shrink-0">
+              {bass}
+            </span>
+          </span>
+        ) : (
+          <span>{main}</span>
+        )}
+        {hasRepeat && (
+          <span className="text-[8px] font-semibold text-slate-600 tabular-nums ml-[2px] shrink-0">
+            ×{barRepeat}
+          </span>
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center justify-center flex-nowrap whitespace-nowrap leading-none font-bold text-[#111827] ${sizeClass}`}
+    >
+      {tokens.map((tok, idx) => (
+        <React.Fragment key={`${tok}-${idx}`}>
+          {idx > 0 && (
+            <span aria-hidden="true" className="text-slate-500 font-semibold mx-[1.5px]">
+              /
+            </span>
+          )}
+          <span>{tok}</span>
+        </React.Fragment>
+      ))}
+      {hasRepeat && (
+        <span className="text-[7.5px] font-semibold text-slate-600 tabular-nums ml-[2px] shrink-0">
+          ×{barRepeat}
+        </span>
+      )}
+    </span>
+  );
+};
 
 export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> = ({
   song,
@@ -81,6 +172,19 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
   const safeTranspose = song?.transpose ?? 0;
 
   const displayKey = transposeKey(safeKey, safeTranspose);
+
+  const hasAnySubLabel = safeSections.some(
+    (sec) =>
+      sec &&
+      !sec.isReference &&
+      Array.isArray(sec.bars) &&
+      sec.bars.some(
+        (b) =>
+          Boolean(b) &&
+          ((includeCues && Boolean(b.cue || b.voiceCountLocked)) || Boolean(b.lyrics?.trim()))
+      )
+  );
+  const barHeightClass = hasAnySubLabel ? 'h-[46px]' : 'h-[38px]';
 
   return createPortal(
     <div className="print-modal-wrapper fixed inset-0 z-50 bg-black/80 backdrop-blur-xs overflow-y-auto p-3 sm:p-6">
@@ -226,16 +330,24 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
                   {rows.map((rowBars, rowIdx) => {
                     const isFirstRow = rowIdx === 0;
                     const isLastRow = rowIdx === rows.length - 1;
+                    const showOpenRepeat = isFirstRow && isRepeat;
+                    const showCloseRepeat = isLastRow && isRepeat;
 
                     return (
-                      <div key={rowIdx} className="flex items-stretch">
-                        {/* Left Bar Line / Repeat Open ||: */}
-                        <div className="flex items-center justify-center w-5 shrink-0 font-mono text-[14px] font-bold text-[#111827] select-none">
-                          {isFirstRow && isRepeat ? '||:' : '|'}
-                        </div>
+                      <div
+                        key={rowIdx}
+                        className="grid w-full min-w-0 items-stretch grid-cols-[12px_minmax(0,1fr)_12px]"
+                      >
+                        {/* Left Bar Line / Crisp Vector Repeat Open ||: */}
+                        <div
+                          aria-hidden="true"
+                          className={`pdf-barline-cell ${
+                            showOpenRepeat ? 'pdf-repeat-open' : 'pdf-barline-single-left'
+                          }`}
+                        />
 
-                        {/* Strict 4-bars-per-line Grid */}
-                        <div className="flex-1 grid grid-cols-4 border-y border-slate-300 bg-white">
+                        {/* Strict equal 1fr 4-bars-per-line Grid */}
+                        <div className="grid grid-cols-4 w-full min-w-0 border-y border-slate-400 bg-white">
                           {[0, 1, 2, 3].map((colIdx) => {
                             const bar = rowBars[colIdx];
                             const hasRightSeparator = colIdx < 3;
@@ -243,49 +355,44 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
                               return (
                                 <div
                                   key={colIdx}
-                                  className={`px-1.5 py-2 min-h-[38px] ${
+                                  className={`min-w-0 px-0.5 ${barHeightClass} ${
                                     hasRightSeparator ? 'border-r border-slate-300' : ''
                                   }`}
                                 />
                               );
                             }
 
-                            const chordText = formatBarChordsSummary(
+                            const printChord = formatBarPrintChords(
                               bar,
                               secTranspose,
                               displayKey
                             );
-                            const printableChord = chordText === '—' ? '-' : chordText;
                             const barRepeat = bar.repeat && bar.repeat > 1 ? bar.repeat : 1;
 
                             return (
                               <div
                                 key={bar.id}
-                                className={`px-1.5 py-1.5 min-h-[38px] flex flex-col items-center justify-center text-center overflow-hidden ${
+                                className={`min-w-0 px-0.5 py-0.5 ${barHeightClass} flex flex-col items-center justify-center text-center ${
                                   hasRightSeparator ? 'border-r border-slate-400' : ''
                                 }`}
                               >
-                                <div className="flex items-baseline justify-center gap-0.5 max-w-full">
-                                  <ChordDisplay
-                                    chordText={printableChord}
-                                    size="xs"
-                                    className="font-bold text-[13px] text-[#111827] leading-tight max-w-full"
+                                <div className="flex items-center justify-center w-full min-w-0">
+                                  <PrintableChordText
+                                    tokens={printChord.tokens}
+                                    text={printChord.text}
+                                    isSplit={printChord.isSplit}
+                                    barRepeat={barRepeat}
                                   />
-                                  {barRepeat > 1 && (
-                                    <span className="text-[9px] font-semibold text-slate-600 tabular-nums shrink-0">
-                                      ×{barRepeat}
-                                    </span>
-                                  )}
                                 </div>
 
                                 {includeCues && (bar.cue || bar.voiceCountLocked) && (
-                                  <span className="text-[8.5px] font-medium text-amber-800 leading-tight truncate max-w-full mt-0.5">
+                                  <span className="text-[7.5px] font-medium text-amber-800 leading-tight truncate max-w-full mt-0.5">
                                     {bar.cue ? bar.cue : 'count'}
                                   </span>
                                 )}
 
                                 {bar.lyrics && (
-                                  <span className="text-[9px] font-sinhala text-slate-700 leading-tight truncate max-w-full mt-0.5">
+                                  <span className="text-[7.5px] font-sinhala text-slate-700 leading-tight truncate max-w-full mt-[1px]">
                                     {bar.lyrics}
                                   </span>
                                 )}
@@ -294,21 +401,13 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
                           })}
                         </div>
 
-                        {/* Right Bar Line / Repeat Close :|| + Pass Badge */}
-                        <div className="flex items-center justify-start pl-1 min-w-[20px] shrink-0 font-mono text-[13px] font-bold text-[#111827] whitespace-nowrap select-none">
-                          {isLastRow && isRepeat ? (
-                            <span className="inline-flex items-center gap-1">
-                              <span>:||</span>
-                              {passBadge && (
-                                <span className="font-sans text-[9px] font-semibold text-amber-900 bg-amber-100 border border-amber-300 rounded px-1 py-0.5 leading-none">
-                                  {passBadge}
-                                </span>
-                              )}
-                            </span>
-                          ) : (
-                            '|'
-                          )}
-                        </div>
+                        {/* Right Bar Line / Crisp Vector Repeat Close :|| */}
+                        <div
+                          aria-hidden="true"
+                          className={`pdf-barline-cell ${
+                            showCloseRepeat ? 'pdf-repeat-close' : 'pdf-barline-single-right'
+                          }`}
+                        />
                       </div>
                     );
                   })}

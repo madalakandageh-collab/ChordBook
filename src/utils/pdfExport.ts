@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { Bar, Section, Song } from '../types';
 import {
-  formatBarChordsSummary,
+  formatBarPrintChords,
   formatLastBarCuePassPrintBadge,
   transposeKey,
 } from './chords';
@@ -18,10 +18,10 @@ const A4_HEIGHT_MM = 297;
 const PAGE_W = 794;
 const PAGE_H = 1123;
 const SCALE = 2;
-const MARGIN_X = 42;
-const MARGIN_TOP = 44;
-const MARGIN_BOTTOM = 44;
-const COL_GAP = 22;
+const MARGIN_X = 32;
+const MARGIN_TOP = 42;
+const MARGIN_BOTTOM = 42;
+const COL_GAP = 16;
 const CONTENT_W = PAGE_W - MARGIN_X * 2;
 const COL_W = (CONTENT_W - COL_GAP) / 2;
 
@@ -90,6 +90,87 @@ function drawTruncatedCenteredText(
   ctx.fillText(out, centerX, y);
 }
 
+function drawFittedCenteredChordText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  y: number,
+  maxWidth: number,
+  baseFontSize: number,
+  minFontSize = 6
+): void {
+  let fontSize = baseFontSize;
+  ctx.font = `700 ${fontSize}px ${SANS_FONT}`;
+  const measured = ctx.measureText(text).width;
+  if (measured > maxWidth && measured > 0) {
+    fontSize = Math.max(minFontSize, (baseFontSize * maxWidth) / measured);
+    ctx.font = `700 ${fontSize}px ${SANS_FONT}`;
+  }
+  ctx.fillText(text, centerX, y);
+}
+
+function drawBarlineSign(
+  ctx: CanvasRenderingContext2D,
+  kind: 'single-left' | 'single-right' | 'repeat-open' | 'repeat-close',
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): void {
+  const cy = y + height / 2;
+  ctx.save();
+  if (kind === 'single-left') {
+    const lineX = x + width;
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lineX, y);
+    ctx.lineTo(lineX, y + height);
+    ctx.stroke();
+  } else if (kind === 'single-right') {
+    const lineX = x;
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lineX, y);
+    ctx.lineTo(lineX, y + height);
+    ctx.stroke();
+  } else if (kind === 'repeat-open') {
+    const thickX = x + 2.5;
+    const thinX = thickX + 3.4;
+    const dotX = thinX + 3.2;
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(thickX - 1.2, y, 2.4, height);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(thinX, y);
+    ctx.lineTo(thinX, y + height);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(dotX, cy - 3.6, 1.35, 0, Math.PI * 2);
+    ctx.arc(dotX, cy + 3.6, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    const thickX = x + width - 2.5;
+    const thinX = thickX - 3.4;
+    const dotX = thinX - 3.2;
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(thickX - 1.2, y, 2.4, height);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(thinX, y);
+    ctx.lineTo(thinX, y + height);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(dotX, cy - 3.6, 1.35, 0, Math.PI * 2);
+    ctx.arc(dotX, cy + 3.6, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 interface PageSurface {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -109,12 +190,11 @@ function createA4PageSurface(): PageSurface {
   return { canvas, ctx };
 }
 
-function measureSectionHeight(section: Section, includeCues: boolean): number {
+function measureSectionHeight(section: Section, rowH: number): number {
   if (!section || section.isReference) {
     return 36;
   }
   const rows = chunkBars(section.bars ?? [], 4);
-  const rowH = includeCues ? 44 : 38;
   const headerH = 22;
   const rowsGap = Math.max(0, rows.length - 1) * 6;
   return headerH + rows.length * rowH + rowsGap + 14;
@@ -126,6 +206,7 @@ function drawChordSection(
   song: Song,
   displayKey: string,
   includeCues: boolean,
+  rowH: number,
   x: number,
   y: number,
   w: number
@@ -160,28 +241,32 @@ function drawChordSection(
     : null;
 
   // Section Heading
+  const rightLabel = isRepeat
+    ? `×${repeatCount}${passBadge ? ` ${passBadge}` : ''}`
+    : '';
+  let rightLabelW = 0;
+  if (rightLabel) {
+    ctx.font = `600 10.5px ${SANS_FONT}`;
+    rightLabelW = ctx.measureText(rightLabel).width + 8;
+  }
+
   ctx.fillStyle = '#111827';
   ctx.font = `700 14.5px ${SERIF_FONT}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(section.name, x, y, w - (isRepeat ? 75 : 4));
+  ctx.fillText(section.name, x, y, Math.max(60, w - rightLabelW - 4));
 
-  if (isRepeat) {
+  if (rightLabel) {
     ctx.fillStyle = '#475569';
     ctx.font = `600 10.5px ${SANS_FONT}`;
     ctx.textAlign = 'right';
-    ctx.fillText(
-      `×${repeatCount}${passBadge ? ` ${passBadge}` : ''}`,
-      x + w,
-      y + 3
-    );
+    ctx.fillText(rightLabel, x + w, y + 3);
   }
 
   let cursorY = y + 22;
   const rows = chunkBars(section.bars ?? [], 4);
-  const rowH = includeCues ? 44 : 38;
-  const leftSignW = isRepeat ? 22 : 14;
-  const rightSignW = isRepeat ? (passBadge ? 56 : 24) : 14;
+  const leftSignW = 12;
+  const rightSignW = 12;
   const gridW = w - leftSignW - rightSignW;
   const cellW = gridW / 4;
   const gridX = x + leftSignW;
@@ -191,15 +276,14 @@ function drawChordSection(
     const isFirstRow = rowIdx === 0;
     const isLastRow = rowIdx === rows.length - 1;
 
-    // Left barline / ||:
-    ctx.fillStyle = '#111827';
-    ctx.font = '700 12.5px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(
-      isFirstRow && isRepeat ? '||:' : '|',
-      x + leftSignW / 2,
-      cursorY + rowH / 2
+    // Left barline / crisp vector repeat open ||:
+    drawBarlineSign(
+      ctx,
+      isFirstRow && isRepeat ? 'repeat-open' : 'single-left',
+      x,
+      cursorY,
+      leftSignW,
+      rowH
     );
 
     // Outer top/bottom borders of 4-bar row
@@ -212,7 +296,7 @@ function drawChordSection(
     ctx.lineTo(gridX + gridW, cursorY + rowH);
     ctx.stroke();
 
-    // 4 Bars
+    // 4 strictly equal bars
     for (let colIdx = 0; colIdx < 4; colIdx++) {
       const cellX = gridX + colIdx * cellW;
       if (colIdx < 3) {
@@ -227,8 +311,7 @@ function drawChordSection(
       const bar = rowBars[colIdx];
       if (!bar) continue;
 
-      const chordText = formatBarChordsSummary(bar, secTranspose, displayKey);
-      const printableChord = chordText === '—' ? '-' : chordText;
+      const printChord = formatBarPrintChords(bar, secTranspose, displayKey);
       const barRepeat = bar.repeat && bar.repeat > 1 ? bar.repeat : 1;
       const cueLabel = includeCues && (bar.cue || bar.voiceCountLocked)
         ? bar.cue || 'count'
@@ -239,67 +322,63 @@ function drawChordSection(
       const hasSub = Boolean(cueLabel || barLyrics);
       const chordY = hasSub ? cursorY + rowH * 0.34 : cursorY + rowH * 0.5;
 
+      const baseFontSize = printChord.isSplit
+        ? printChord.tokens.length >= 4
+          ? 8
+          : printChord.tokens.length === 3
+          ? 9
+          : 10.5
+        : 12.5;
+      const fullChord =
+        barRepeat > 1 ? `${printChord.text} ×${barRepeat}` : printChord.text;
+
       ctx.fillStyle = '#111827';
-      ctx.font = `700 12.5px ${SANS_FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const fullChord = barRepeat > 1 ? `${printableChord} ×${barRepeat}` : printableChord;
-      drawTruncatedCenteredText(ctx, fullChord, centerX, chordY, cellW - 8);
+      drawFittedCenteredChordText(
+        ctx,
+        fullChord,
+        centerX,
+        chordY,
+        cellW - 4,
+        baseFontSize,
+        6
+      );
 
       if (cueLabel) {
         ctx.fillStyle = '#92400E';
-        ctx.font = `600 8.5px ${SANS_FONT}`;
+        ctx.font = `600 8px ${SANS_FONT}`;
         drawTruncatedCenteredText(
           ctx,
           cueLabel,
           centerX,
-          cursorY + (barLyrics ? rowH * 0.63 : rowH * 0.72),
-          cellW - 8
+          cursorY + (barLyrics ? rowH * 0.64 : rowH * 0.72),
+          cellW - 6
         );
       }
 
       if (barLyrics) {
         ctx.fillStyle = '#334155';
-        ctx.font = `500 8.5px ${SANS_FONT}`;
+        ctx.font = `500 8px ${SANS_FONT}`;
         drawTruncatedCenteredText(
           ctx,
           barLyrics,
           centerX,
-          cursorY + (cueLabel ? rowH * 0.84 : rowH * 0.73),
-          cellW - 8
+          cursorY + (cueLabel ? rowH * 0.85 : rowH * 0.74),
+          cellW - 6
         );
       }
     }
 
-    // Right barline / :|| + optional pass badge
-    const rightX = gridX + gridW + 4;
-    ctx.fillStyle = '#111827';
-    ctx.font = '700 12.5px monospace';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    if (isLastRow && isRepeat) {
-      ctx.fillText(':||', rightX, cursorY + rowH / 2);
-      if (passBadge) {
-        const badgeX = rightX + 20;
-        const badgeW = 34;
-        const badgeH = 14;
-        const badgeY = cursorY + rowH / 2 - badgeH / 2;
-        ctx.fillStyle = '#FEF3C7';
-        ctx.strokeStyle = '#FCD34D';
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 3);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#78350F';
-        ctx.font = `600 7.5px ${SANS_FONT}`;
-        ctx.textAlign = 'center';
-        ctx.fillText(passBadge, badgeX + badgeW / 2, cursorY + rowH / 2 + 0.5, badgeW - 3);
-      }
-    } else {
-      ctx.fillText('|', rightX + 2, cursorY + rowH / 2);
-    }
+    // Right barline / crisp vector repeat close :||
+    drawBarlineSign(
+      ctx,
+      isLastRow && isRepeat ? 'repeat-close' : 'single-right',
+      gridX + gridW,
+      cursorY,
+      rightSignW,
+      rowH
+    );
 
     cursorY += rowH + (rowIdx < rows.length - 1 ? 6 : 0);
   }
@@ -372,9 +451,23 @@ export async function downloadSongChordSheetPdf(
   let colY: [number, number] = [startY, startY];
   const maxY = PAGE_H - MARGIN_BOTTOM - 16;
 
+  const hasAnySubLabel = safeSections.some(
+    (sec) =>
+      sec &&
+      !sec.isReference &&
+      Array.isArray(sec.bars) &&
+      sec.bars.some(
+        (b) =>
+          Boolean(b) &&
+          ((options.includeCues && Boolean(b.cue || b.voiceCountLocked)) ||
+            Boolean(b.lyrics?.trim()))
+      )
+  );
+  const uniformRowH = hasAnySubLabel ? 46 : 38;
+
   // Render Chord Sections across balanced 2 columns (natural left-to-right / shortest column flow)
   for (const section of safeSections) {
-    const secH = measureSectionHeight(section, options.includeCues);
+    const secH = measureSectionHeight(section, uniformRowH);
 
     // Pick shortest column on current page that fits
     let targetCol: 0 | 1 = colY[0] <= colY[1] ? 0 : 1;
@@ -399,6 +492,7 @@ export async function downloadSongChordSheetPdf(
       song,
       displayKey,
       options.includeCues,
+      uniformRowH,
       colX,
       colY[targetCol],
       COL_W

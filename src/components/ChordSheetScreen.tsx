@@ -60,7 +60,6 @@ interface ChordSheetScreenProps {
   activeSectionId: string | null;
   activeDisplayBarNumber: number | null;
   barEditorMode: BarEditorMode;
-  onChangeBarEditorMode: (mode: BarEditorMode) => void;
   onBack: () => void;
   onSaveSong: () => void;
   onOpenExportAudio: () => void;
@@ -112,7 +111,6 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   activeBarId,
   activeSectionId,
   barEditorMode,
-  onChangeBarEditorMode,
   onBack,
   onSaveSong,
   onOpenExportAudio,
@@ -375,48 +373,18 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
         </div>
       )}
 
-      {/* Metadata Badges + Compact Bar Editor Mode Toggle */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-            Key {displayKey}
-          </span>
-          <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-            {safeBpm} bpm
-          </span>
-          <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-            {safeTimeSignature}
-          </span>
-          <span className="text-[13px] text-[var(--text-muted)] pl-1 tabular-nums">{totalBars} bars</span>
-        </div>
-
-        {/* Compact Split Bar Editor Toggle Switch (OFF = Chords Mode, ON = Cues & Settings Mode) */}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={barEditorMode === 'cues'}
-          onClick={() =>
-            onChangeBarEditorMode(barEditorMode === 'cues' ? 'chords' : 'cues')
-          }
-          className={`inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border text-xs font-medium transition shadow-xs ${
-            barEditorMode === 'cues'
-              ? 'bg-[var(--accent-amber-tint)] border-[#E5A958] text-[var(--accent-amber-text)]'
-              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-          }`}
-        >
-          <span>Cues &amp; Settings</span>
-          <span
-            className={`w-9 h-5 rounded-full p-0.5 transition flex items-center ${
-              barEditorMode === 'cues' ? 'bg-[#E5A958]' : 'bg-[var(--border-subtle)]'
-            }`}
-          >
-            <span
-              className={`w-4 h-4 rounded-full bg-[var(--switch-knob)] shadow-xs transition-transform ${
-                barEditorMode === 'cues' ? 'translate-x-4' : 'translate-x-0'
-              }`}
-            />
-          </span>
-        </button>
+      {/* Metadata Badges */}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
+          Key {displayKey}
+        </span>
+        <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
+          {safeBpm} bpm
+        </span>
+        <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
+          {safeTimeSignature}
+        </span>
+        <span className="text-[13px] text-[var(--text-muted)] pl-1 tabular-nums">{totalBars} bars</span>
       </div>
 
       {/* Collapsible Transpose & Time Signature Card (tied to Cues & Settings toggle) */}
