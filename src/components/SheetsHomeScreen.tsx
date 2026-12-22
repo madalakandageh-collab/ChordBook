@@ -118,8 +118,11 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
     }, durationMs);
   };
 
+  const safeSongs = Array.isArray(songs) ? songs : [];
+  const safeSetlists = Array.isArray(setlists) ? setlists : [];
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredSongs = songs.filter((song) => {
+  const filteredSongs = safeSongs.filter((song) => {
+    if (!song) return false;
     if (!normalizedQuery) return true;
     const displayKey = transposeKey(song.key || 'C', song.transpose || 0);
     return (
@@ -129,9 +132,10 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
     );
   });
 
-  const filteredSetlists = setlists.filter((sl) => {
+  const filteredSetlists = safeSetlists.filter((sl) => {
+    if (!sl) return false;
     if (!normalizedQuery) return true;
-    return sl.name.toLowerCase().includes(normalizedQuery);
+    return (sl.name || '').toLowerCase().includes(normalizedQuery);
   });
 
   const handleCopySongTemplate = async () => {
@@ -336,7 +340,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
                     const ok = onExportLightweightJson();
                     if (ok) {
                       showStatusFeedback(
-                        `Exported ${songs.length} ${songs.length === 1 ? 'song' : 'songs'} & ${setlists.length} ${setlists.length === 1 ? 'setlist' : 'setlists'} (Lightweight JSON)`
+                        `Exported ${safeSongs.length} ${safeSongs.length === 1 ? 'song' : 'songs'} & ${safeSetlists.length} ${safeSetlists.length === 1 ? 'setlist' : 'setlists'} (Lightweight JSON)`
                       );
                     }
                   }}
@@ -418,7 +422,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
               : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
           }`}
         >
-          Songs {songs.length}
+          Songs {safeSongs.length}
         </button>
         <button
           type="button"
@@ -429,7 +433,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
               : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
           }`}
         >
-          Setlists {setlists.length}
+          Setlists {safeSetlists.length}
         </button>
       </div>
 
@@ -447,7 +451,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
                     );
                     return;
                   }
-                  if (songs.length >= FREE_SONG_LIMIT && !isPro) {
+                  if (safeSongs.length >= FREE_SONG_LIMIT && !isPro) {
                     onRequirePro(
                       `You have reached the ${FREE_SONG_LIMIT}-song limit. Upgrade to Pro for unlimited songs.`
                     );
@@ -475,7 +479,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {filteredSongs.map((song) => {
             const totalBars = getSongTotalBars(song);
-            const displayKey = transposeKey(song.key, song.transpose || 0);
+            const displayKey = transposeKey(song.key || 'C', song.transpose || 0);
             return (
               <button
                 key={song.id}
@@ -489,10 +493,10 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
                   </div>
                   <div className="min-w-0">
                     <h2 className="font-serif-display text-[17px] font-bold text-[var(--text-primary)] truncate">
-                      {song.title}
+                      {song.title || 'Untitled Song'}
                     </h2>
                     <p className="text-[13px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
-                      {song.artist} · {totalBars} bars · {song.bpm} bpm
+                      {song.artist || 'Unknown Artist'} · {totalBars} bars · {song.bpm || 92} bpm
                     </p>
                   </div>
                 </div>
@@ -503,7 +507,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
 
           {filteredSongs.length === 0 && (
             <div className="md:col-span-2 py-12 px-4 text-center rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-              {songs.length === 0 ? (
+              {safeSongs.length === 0 ? (
                 <div className="space-y-2">
                   <p className="text-[var(--text-primary)] font-medium text-sm">
                     Your chord book is empty
@@ -523,8 +527,8 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
         <div className="mt-5 space-y-3">
           {filteredSetlists.map((setlist) => {
             const isExpanded = !!expandedSetlists[setlist.id];
-            const setlistSongs = setlist.songIds
-              .map((id) => songs.find((s) => s.id === id))
+            const setlistSongs = (Array.isArray(setlist.songIds) ? setlist.songIds : [])
+              .map((id) => safeSongs.find((s) => s.id === id))
               .filter((s): s is Song => Boolean(s));
 
             return (
@@ -677,7 +681,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
             type="button"
             onClick={() => {
               if (activeTab === 'songs') {
-                if (!isPro && songs.length >= FREE_SONG_LIMIT) {
+                if (!isPro && safeSongs.length >= FREE_SONG_LIMIT) {
                   onRequirePro(
                     `You have reached the ${FREE_SONG_LIMIT}-song limit on the Free plan. Upgrade to Pro to add unlimited songs.`
                   );
@@ -885,7 +889,7 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
               </button>
             </div>
             <div className="overflow-y-auto space-y-2 pr-1">
-              {songs.map((s) => (
+              {safeSongs.map((s) => (
                 <button
                   key={s.id}
                   type="button"
@@ -897,11 +901,11 @@ export const SheetsHomeScreen: React.FC<SheetsHomeScreenProps> = ({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-8 h-8 rounded-full bg-[var(--accent-amber-tint-strong)] text-[var(--accent-amber-text)] text-xs font-bold flex items-center justify-center shrink-0">
-                      {transposeKey(s.key, s.transpose || 0)}
+                      {transposeKey(s.key || 'C', s.transpose || 0)}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-[var(--text-primary)] truncate">{s.title}</div>
-                      <div className="text-xs text-[var(--text-muted)] truncate">{s.artist}</div>
+                      <div className="text-sm font-medium text-[var(--text-primary)] truncate">{s.title || 'Untitled Song'}</div>
+                      <div className="text-xs text-[var(--text-muted)] truncate">{s.artist || 'Unknown Artist'}</div>
                     </div>
                   </div>
                   <Plus className="w-4 h-4 text-[var(--accent-amber-text)] shrink-0" />

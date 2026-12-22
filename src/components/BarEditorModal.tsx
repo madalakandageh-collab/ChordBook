@@ -24,8 +24,14 @@ interface BarEditorModalProps {
   sectionRepeat?: boolean;
   sectionRepeatCount?: number;
   sectionLastBarCuePassRule?: LastBarCuePassRule;
+  sectionLastBarRepeatCue?: string;
+  sectionLastBarRepeatCustomCueId?: string;
   isLastBarInSection?: boolean;
-  onUpdateSectionRepeat?: (patch: { lastBarCuePassRule?: LastBarCuePassRule }) => void;
+  onUpdateSectionRepeat?: (patch: {
+    lastBarCuePassRule?: LastBarCuePassRule;
+    lastBarRepeatCue?: string;
+    lastBarRepeatCustomCueId?: string;
+  }) => void;
   onUpdateBar: (updated: Bar) => void;
   onRemoveBar: () => void;
   onPreviewBundledCue: (url: string) => void;
@@ -73,8 +79,8 @@ function saveCustomCountingSequences(sequences: string[]): void {
   }
 }
 
-function parseRootAndType(chord: string): { root: string; type: string } {
-  const clean = chord.trim();
+function parseRootAndType(chord?: string | null): { root: string; type: string } {
+  const clean = typeof chord === 'string' ? chord.trim() : '';
   if (!clean || clean === '-' || clean === '—') {
     return { root: '', type: 'maj' };
   }
@@ -104,6 +110,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
   sectionRepeat,
   sectionRepeatCount = 2,
   sectionLastBarCuePassRule = 'all',
+  sectionLastBarRepeatCue = '',
   isLastBarInSection,
   onUpdateSectionRepeat,
   onUpdateBar,
@@ -122,26 +129,31 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
     hasBeatSplits(bar) ? 0 : null
   );
 
-  const effectiveMeter = (bar.meter || songTimeSignature) as BarMeter;
+  const safeSongTimeSignature = songTimeSignature || '4/4';
+  const safeSongBpm = Number.isFinite(songBpm) && songBpm > 0 ? songBpm : 92;
+  const safeSectionName = sectionName || 'Section';
+  const effectiveMeter = (bar?.meter || safeSongTimeSignature) as BarMeter;
   const effectiveBeats = parseMeterBeats(effectiveMeter);
-  const effectiveTempo = bar.tempo ?? songBpm;
-  const effectiveBeatUnit = bar.beatUnit ?? 'Quarter';
-  const effectiveCounting = bar.countingSystem ?? '1 1 1 1';
-  const repeatCount = bar.repeat ?? 1;
+  const effectiveTempo = bar?.tempo ?? safeSongBpm;
+  const effectiveBeatUnit = bar?.beatUnit ?? 'Quarter';
+  const effectiveCounting = bar?.countingSystem ?? '1 1 1 1';
+  const repeatCount = bar?.repeat ?? 1;
+  const safeBarChord = bar?.chord || '-';
+  const safeBeatChords = Array.isArray(bar?.beatChords) ? bar.beatChords : undefined;
 
   const beatSplitsEnabled = hasBeatSplits(bar) || activeBeatSlot !== null;
   const currentBeatSlots: string[] = Array.from({ length: effectiveBeats }, (_, idx) => {
-    if (bar.beatChords && bar.beatChords[idx] !== undefined) {
-      return bar.beatChords[idx];
+    if (safeBeatChords && safeBeatChords[idx] !== undefined) {
+      return safeBeatChords[idx] || '';
     }
-    if (idx === 0 && bar.chord && bar.chord !== '-') {
-      return bar.chord;
+    if (idx === 0 && safeBarChord && safeBarChord !== '-') {
+      return safeBarChord;
     }
     return '';
   });
 
   const activeChordValue =
-    activeBeatSlot !== null ? currentBeatSlots[activeBeatSlot] || '-' : bar.chord;
+    activeBeatSlot !== null ? currentBeatSlots[activeBeatSlot] || '-' : safeBarChord;
 
   const parsed = parseRootAndType(activeChordValue);
 
@@ -226,7 +238,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
               </span>
             </div>
             <p className="text-[13px] text-[var(--text-muted)] mt-0.5 tabular-nums">
-              {sectionName} · {effectiveTempo} bpm · {effectiveMeter}
+              {safeSectionName} · {effectiveTempo} bpm · {effectiveMeter}
             </p>
           </div>
           <button
@@ -274,7 +286,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                   >
                     <span className="text-[10px] opacity-80">Whole</span>
                     <ChordDisplay
-                      chordText={formatChordDisplay(bar.chord)}
+                      chordText={formatChordDisplay(safeBarChord)}
                       size="xs"
                       className="font-serif-display text-sm font-bold text-[var(--text-primary)] max-w-full px-1"
                     />
@@ -650,6 +662,53 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                           </button>
                         ))}
                   </div>
+
+                  <div className="pt-2.5 mt-2 border-t border-[var(--border-subtle)] space-y-1.5">
+                    <label
+                      htmlFor="bar-editor-repeat-voice-cue"
+                      className="text-[11px] font-medium tracking-[0.14em] text-[var(--accent-amber-text)] uppercase block"
+                    >
+                      Repeat Voice Cue (English)
+                    </label>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Stays silent on the 1st pass and triggers on the repeat pass in sync with beat 1:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <select
+                        id="bar-editor-repeat-voice-cue"
+                        value={sectionLastBarRepeatCue}
+                        onChange={(e) =>
+                          onUpdateSectionRepeat({
+                            lastBarRepeatCue: e.target.value,
+                            lastBarRepeatCustomCueId: undefined,
+                          })
+                        }
+                        className="flex-1 h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none"
+                      >
+                        <option value="">None (silent)</option>
+                        {BUNDLED_VOICE_CUES.map((cueItem) => (
+                          <option key={cueItem.url} value={cueItem.label}>
+                            {cueItem.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!sectionLastBarRepeatCue}
+                        onClick={() => {
+                          const matched = BUNDLED_VOICE_CUES.find(
+                            (c) => c.label === sectionLastBarRepeatCue
+                          );
+                          if (matched) onPreviewBundledCue(matched.url);
+                        }}
+                        aria-label="Preview repeat voice cue"
+                        className="h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--accent-amber-text)] inline-flex items-center gap-1.5 hover:border-[#E5A958] disabled:opacity-40 transition shrink-0"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Preview</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -750,7 +809,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                         onClick={() =>
                           onUpdateBar({
                             ...bar,
-                            meter: m === songTimeSignature ? undefined : m,
+                            meter: m === safeSongTimeSignature ? undefined : m,
                           })
                         }
                         className={`h-10 rounded-full border text-sm font-medium tabular-nums transition ${
@@ -774,7 +833,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                       BAR TEMPO
                     </p>
                     <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
-                      Overrides this bar only · section is {songBpm}
+                      Overrides this bar only · section is {safeSongBpm}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -795,7 +854,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                       onChange={(e) =>
                         onUpdateBar({
                           ...bar,
-                          tempo: Math.max(20, Math.min(300, Number(e.target.value) || songBpm)),
+                          tempo: Math.max(20, Math.min(300, Number(e.target.value) || safeSongBpm)),
                         })
                       }
                       className="w-20 h-11 rounded-2xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-center font-serif-display text-lg font-bold text-[var(--text-primary)] tabular-nums focus:border-[#E5A958] focus:outline-none"

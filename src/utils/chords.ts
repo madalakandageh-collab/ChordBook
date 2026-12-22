@@ -67,10 +67,14 @@ export function transposeNote(note: string, semitones: number, preferFlats = fal
   return stageScale[wrapped];
 }
 
-export function transposeChord(chord: string, semitones: number, targetKey?: string): string {
-  const trimmed = chord.trim();
+export function transposeChord(
+  chord: string | null | undefined,
+  semitones: number,
+  targetKey?: string
+): string {
+  const trimmed = typeof chord === 'string' ? chord.trim() : '';
   if (!trimmed || trimmed === '-' || trimmed === '—' || semitones === 0) {
-    return trimmed === '-' ? '—' : trimmed;
+    return !trimmed || trimmed === '-' ? '—' : trimmed;
   }
 
   const preferFlats = targetKey ? DISPLAY_FLAT_KEYS.has(targetKey) : false;
@@ -99,17 +103,18 @@ export function transposeChord(chord: string, semitones: number, targetKey?: str
   return result;
 }
 
-export function transposeKey(baseKey: string, semitones: number): string {
-  const trimmed = (baseKey || '').trim();
-  if (!trimmed || semitones === 0) return trimmed;
+export function transposeKey(baseKey: string | null | undefined, semitones: number): string {
+  const trimmed = typeof baseKey === 'string' ? baseKey.trim() : '';
+  if (!trimmed) return 'C';
+  if (semitones === 0) return trimmed;
   const match = trimmed.match(/^([A-G][#b]?)(.*)$/);
   if (!match) return trimmed;
   const newRoot = transposeNote(match[1], semitones, false);
   return `${newRoot}${match[2]}`;
 }
 
-export function formatChordDisplay(chord: string): string {
-  if (!chord || chord.trim() === '' || chord.trim() === '-') {
+export function formatChordDisplay(chord: string | null | undefined): string {
+  if (typeof chord !== 'string' || chord.trim() === '' || chord.trim() === '-') {
     return '—';
   }
   return chord.trim();
@@ -120,7 +125,7 @@ export interface ParsedSlashChord {
   bass: string | null;
 }
 
-export function splitSlashChord(chord: string): ParsedSlashChord {
+export function splitSlashChord(chord: string | null | undefined): ParsedSlashChord {
   const clean = formatChordDisplay(chord);
   if (clean === '—') {
     return { main: '—', bass: null };
@@ -136,8 +141,9 @@ export function splitSlashChord(chord: string): ParsedSlashChord {
   return { main: clean, bass: null };
 }
 
-export function parseMeterBeats(meter: BarMeter | string): number {
-  const [numStr] = (meter || '4/4').split('/');
+export function parseMeterBeats(meter: BarMeter | string | null | undefined): number {
+  const safeMeter = typeof meter === 'string' && meter.trim() ? meter : '4/4';
+  const [numStr] = safeMeter.split('/');
   const num = parseInt(numStr, 10);
   if (Number.isNaN(num) || num < 1) return 4;
   return num;
@@ -192,7 +198,8 @@ export function formatLastBarCuePassPrintBadge(
   return null;
 }
 
-export function shouldTriggerBarVoiceCueAndCount(step: TimelineBar): boolean {
+export function shouldTriggerBarVoiceCueAndCount(step: TimelineBar | null | undefined): boolean {
+  if (!step) return true;
   if (!step.isLastBarOfSection || (step.sectionTotalPasses ?? 1) <= 1) {
     return true;
   }
@@ -204,6 +211,22 @@ export function shouldTriggerBarVoiceCueAndCount(step: TimelineBar): boolean {
   if (rule === 'last') return pass === total;
   if (typeof rule === 'number') return pass === rule;
   return true;
+}
+
+/**
+ * Repeat-only voice cue trigger: stays silent during the 1st pass and triggers
+ * exclusively on a repeat pass matching the section's lastBarCuePassRule.
+ */
+export function shouldTriggerRepeatVoiceCue(step: TimelineBar | null | undefined): boolean {
+  if (!step) return false;
+  if (!step.isLastBarOfSection || (step.sectionTotalPasses ?? 1) <= 1) {
+    return false;
+  }
+  const hasCue = Boolean(step.lastBarRepeatCue || step.lastBarRepeatCustomCueId);
+  if (!hasCue) return false;
+  const pass = step.sectionPass ?? 1;
+  if (pass <= 1) return false;
+  return shouldTriggerBarVoiceCueAndCount(step);
 }
 
 export function getSectionTotalBars(
@@ -441,51 +464,67 @@ export function shouldTriggerDrumFill(
 }
 
 export function buildSongTimeline(
-  song: Song,
+  song: Partial<Song> | null | undefined,
   sectionTransposes: Record<string, number> = {},
   loopSectionId: string | null = null
 ): TimelineBar[] {
   const timeline: TimelineBar[] = [];
   if (!song || !Array.isArray(song.sections)) return timeline;
+  const safeSongMeter = (song.timeSignature || '4/4') as BarMeter;
+  const safeSongBpm = Number.isFinite(Number(song.bpm)) && Number(song.bpm) > 0 ? Number(song.bpm) : 92;
   let displayBarCounter = 0;
 
-  for (const section of song.sections) {
+  for (let secIdx = 0; secIdx < song.sections.length; secIdx++) {
+    const section = song.sections[secIdx];
     if (!section || section.isReference || !Array.isArray(section.bars) || section.bars.length === 0) {
       continue;
     }
 
-    const secTranspose = sectionTransposes[section.id] ?? section.transpose ?? 0;
+    const sectionId = section.id || `sec-${secIdx}`;
+    const sectionName = section.name || `Section ${secIdx + 1}`;
+    const secTranspose = sectionTransposes[sectionId] ?? section.transpose ?? 0;
     const sectionStartBarNum = displayBarCounter + 1;
     const sectionPasses = section.repeat ? Math.max(2, section.repeatCount ?? 2) : 1;
 
     let sectionBarSpan = 0;
     for (const b of section.bars) {
+      if (!b) continue;
       sectionBarSpan += b.repeat && b.repeat > 1 ? b.repeat : 1;
     }
+    if (sectionBarSpan <= 0) continue;
 
     for (let pass = 1; pass <= sectionPasses; pass++) {
       let localBarOffset = 0;
       for (let barIdx = 0; barIdx < section.bars.length; barIdx++) {
         const bar = section.bars[barIdx];
+        if (!bar) continue;
+        const safeBar: Bar = {
+          ...bar,
+          id: bar.id || `bar-${secIdx}-${barIdx}`,
+          chord: typeof bar.chord === 'string' && bar.chord.trim() ? bar.chord : '-',
+        };
         const isLastBarOfSection = barIdx === section.bars.length - 1;
-        const repeats = bar.repeat && bar.repeat > 1 ? bar.repeat : 1;
+        const repeats = safeBar.repeat && safeBar.repeat > 1 ? safeBar.repeat : 1;
         for (let r = 1; r <= repeats; r++) {
           localBarOffset += 1;
           const barNumForStep = sectionStartBarNum + localBarOffset - 1;
-          if (loopSectionId && section.id !== loopSectionId) {
+          if (loopSectionId && sectionId !== loopSectionId) {
             continue;
           }
-          const effectiveMeter = (bar.meter || song.timeSignature) as BarMeter;
-          const effectiveBpm = bar.tempo || song.bpm;
+          const effectiveMeter = (safeBar.meter || safeSongMeter) as BarMeter;
+          const effectiveBpm =
+            Number.isFinite(Number(safeBar.tempo)) && Number(safeBar.tempo) > 0
+              ? Number(safeBar.tempo)
+              : safeSongBpm;
           timeline.push({
             globalBarIndex: timeline.length,
             displayBarNumber: barNumForStep,
-            sectionId: section.id,
-            sectionName: section.name,
+            sectionId,
+            sectionName,
             sectionBarNumber: localBarOffset,
             sectionTotalBars: sectionBarSpan,
-            barId: bar.id,
-            bar,
+            barId: safeBar.id,
+            bar: safeBar,
             repeatIteration: r,
             repeatTotal: repeats,
             effectiveBpm,
@@ -496,6 +535,8 @@ export function buildSongTimeline(
             sectionTotalPasses: sectionPasses,
             isLastBarOfSection,
             lastBarCuePassRule: section.lastBarCuePassRule ?? 'all',
+            lastBarRepeatCue: section.lastBarRepeatCue || undefined,
+            lastBarRepeatCustomCueId: section.lastBarRepeatCustomCueId || undefined,
             sectionMultiPad: section.multiPad,
             sectionSynth: section.synth,
             sectionArp: section.arp,
@@ -529,7 +570,8 @@ export function getGlobalDisplayBarNumber(song: Song, targetSectionId: string, t
   return 1;
 }
 
-export function chordToMidiNotes(chordStr: string, semitones = 0): number[] {
+export function chordToMidiNotes(chordStr: string | null | undefined, semitones = 0): number[] {
+  if (typeof chordStr !== 'string') return [];
   const transposed = transposeChord(chordStr, semitones);
   if (!transposed || transposed === '—' || transposed === '-') return [];
 
@@ -701,15 +743,24 @@ export function createEmptyBar(chord = '-'): Bar {
   };
 }
 
-export function hasBeatSplits(bar: Bar): boolean {
-  return Array.isArray(bar.beatChords) && bar.beatChords.some((c) => c && c.trim() !== '' && c.trim() !== '-');
+export function hasBeatSplits(bar: Bar | null | undefined): boolean {
+  return Boolean(
+    bar &&
+      Array.isArray(bar.beatChords) &&
+      bar.beatChords.some((c) => typeof c === 'string' && c.trim() !== '' && c.trim() !== '-')
+  );
 }
 
-export function formatBarChordsSummary(bar: Bar, semitones = 0, targetKey?: string): string {
+export function formatBarChordsSummary(
+  bar: Bar | null | undefined,
+  semitones = 0,
+  targetKey?: string
+): string {
+  if (!bar) return '—';
   if (hasBeatSplits(bar) && bar.beatChords) {
     const tokens = bar.beatChords
       .map((c) => {
-        const clean = (c || '').trim();
+        const clean = typeof c === 'string' ? c.trim() : '';
         if (!clean || clean === '-') return null;
         return formatChordDisplay(transposeChord(clean, semitones, targetKey));
       })
@@ -718,7 +769,7 @@ export function formatBarChordsSummary(bar: Bar, semitones = 0, targetKey?: stri
       return tokens.join(' · ');
     }
   }
-  return formatChordDisplay(transposeChord(bar.chord, semitones, targetKey));
+  return formatChordDisplay(transposeChord(bar.chord ?? '-', semitones, targetKey));
 }
 
 export function sanitizeSongForLightweightJson(song: Song): Song {
@@ -731,15 +782,17 @@ export function sanitizeSongForLightweightJson(song: Song): Song {
     bpm: normalized.bpm,
     timeSignature: normalized.timeSignature,
     transpose: normalized.transpose,
-    sections: normalized.sections.map((sec) => ({
+    sections: (normalized.sections ?? []).map((sec) => ({
       id: sec.id,
       name: sec.name,
-      bars: sec.bars.map((bar) => {
+      bars: (sec.bars ?? []).map((bar) => {
         const cleanBar: Bar = {
           id: bar.id,
-          chord: bar.chord,
+          chord: bar.chord ?? '-',
         };
-        if (bar.beatChords) cleanBar.beatChords = [...bar.beatChords];
+        if (Array.isArray(bar.beatChords) && bar.beatChords.length > 0) {
+          cleanBar.beatChords = [...bar.beatChords];
+        }
         if (bar.lyrics) cleanBar.lyrics = bar.lyrics;
         if (bar.meter) cleanBar.meter = bar.meter;
         if (bar.tempo !== undefined) cleanBar.tempo = bar.tempo;
@@ -757,6 +810,10 @@ export function sanitizeSongForLightweightJson(song: Song): Song {
       ...(sec.lastBarCuePassRule !== undefined
         ? { lastBarCuePassRule: sec.lastBarCuePassRule }
         : {}),
+      ...(sec.lastBarRepeatCue ? { lastBarRepeatCue: sec.lastBarRepeatCue } : {}),
+      ...(sec.lastBarRepeatCustomCueId
+        ? { lastBarRepeatCustomCueId: sec.lastBarRepeatCustomCueId }
+        : {}),
       ...(sec.isReference !== undefined ? { isReference: sec.isReference } : {}),
       ...(sec.referenceTargetId ? { referenceTargetId: sec.referenceTargetId } : {}),
       ...(sec.multiPad ? { multiPad: JSON.parse(JSON.stringify(sec.multiPad)) } : {}),
@@ -765,10 +822,10 @@ export function sanitizeSongForLightweightJson(song: Song): Song {
       ...(sec.drums ? { drums: JSON.parse(JSON.stringify(sec.drums)) } : {}),
       ...(sec.fx ? { fx: JSON.parse(JSON.stringify(sec.fx)) } : {}),
     })),
-    lyrics: normalized.lyrics.map((l) => ({
+    lyrics: (normalized.lyrics ?? []).map((l) => ({
       id: l.id,
       label: l.label,
-      lines: [...l.lines],
+      lines: Array.isArray(l.lines) ? [...l.lines] : [],
     })),
     updatedAt: normalized.updatedAt,
   };
@@ -776,10 +833,10 @@ export function sanitizeSongForLightweightJson(song: Song): Song {
 
 export function sanitizeSetlistForLightweightJson(setlist: Setlist): Setlist {
   return {
-    id: setlist.id,
-    name: setlist.name,
-    songIds: Array.isArray(setlist.songIds) ? [...setlist.songIds] : [],
-    createdAt: typeof setlist.createdAt === 'number' ? setlist.createdAt : Date.now(),
+    id: setlist?.id || `setlist-${Date.now().toString(36)}`,
+    name: setlist?.name || 'Untitled Setlist',
+    songIds: Array.isArray(setlist?.songIds) ? [...setlist.songIds] : [],
+    createdAt: typeof setlist?.createdAt === 'number' ? setlist.createdAt : Date.now(),
   };
 }
 

@@ -15,10 +15,11 @@ interface PrintableChordSheetModalProps {
   onClose: () => void;
 }
 
-function chunkBars(bars: Bar[], size = 4): Bar[][] {
+function chunkBars(bars: Bar[] | undefined | null, size = 4): Bar[][] {
+  const safeBars = Array.isArray(bars) ? bars.filter(Boolean) : [];
   const rows: Bar[][] = [];
-  for (let i = 0; i < bars.length; i += size) {
-    rows.push(bars.slice(i, i + size));
+  for (let i = 0; i < safeBars.length; i += size) {
+    rows.push(safeBars.slice(i, i + size));
   }
   return rows;
 }
@@ -70,7 +71,16 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
     }
   };
 
-  const displayKey = transposeKey(song.key, song.transpose || 0);
+  const safeSections = Array.isArray(song?.sections) ? song.sections : [];
+  const safeLyrics = Array.isArray(song?.lyrics) ? song.lyrics : [];
+  const safeTitle = song?.title || 'Untitled Song';
+  const safeArtist = song?.artist || 'Unknown Artist';
+  const safeKey = song?.key || 'C';
+  const safeBpm = song?.bpm || 92;
+  const safeTimeSignature = song?.timeSignature || '4/4';
+  const safeTranspose = song?.transpose ?? 0;
+
+  const displayKey = transposeKey(safeKey, safeTranspose);
 
   return createPortal(
     <div className="print-modal-wrapper fixed inset-0 z-50 bg-black/80 backdrop-blur-xs overflow-y-auto p-3 sm:p-6">
@@ -109,7 +119,7 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
               {includeCues ? 'Cues: Shown' : 'Cues: Hidden'}
             </button>
 
-            {song.lyrics.length > 0 && (
+            {safeLyrics.length > 0 && (
               <button
                 type="button"
                 onClick={() => setIncludeLyrics((v) => !v)}
@@ -167,29 +177,31 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
         {/* Centered Song Title with Highlighter Underline Effect */}
         <header className="text-center pb-5 mb-5 border-b border-slate-300">
           <h1 className="font-serif-display font-sinhala text-[28px] sm:text-[32px] font-bold tracking-tight text-[#111827] leading-tight">
-            <span className="pdf-title-highlight">{song.title}</span>
+            <span className="pdf-title-highlight">{safeTitle}</span>
           </h1>
           <p className="mt-2 text-xs sm:text-[13px] text-slate-600 font-medium tabular-nums">
-            {song.artist} &nbsp;·&nbsp; Key {displayKey} &nbsp;·&nbsp; {song.bpm} BPM &nbsp;·&nbsp;{' '}
-            {song.timeSignature}
+            {safeArtist} &nbsp;·&nbsp; Key {displayKey} &nbsp;·&nbsp; {safeBpm} BPM &nbsp;·&nbsp;{' '}
+            {safeTimeSignature}
           </p>
         </header>
 
         {/* Two-Column Classic Band Chord Grid */}
         <div className="pdf-two-column-flow">
-          {song.sections.map((section: Section) => {
+          {safeSections.map((section: Section) => {
+            if (!section) return null;
+            const sectionName = section.name || 'Section';
             if (section.isReference) {
               return (
                 <div key={section.id} className="pdf-section-block pt-1 pb-2">
                   <div className="inline-block font-serif-display font-sinhala text-[14px] font-bold text-[#111827] border border-slate-300 rounded px-2.5 py-1 bg-slate-50">
-                    ({section.name})
+                    ({sectionName})
                   </div>
                 </div>
               );
             }
 
             const rows = chunkBars(section.bars, 4);
-            const secTranspose = (song.transpose || 0) + (section.transpose || 0);
+            const secTranspose = safeTranspose + (section.transpose || 0);
             const isRepeat = Boolean(section.repeat);
             const repeatCount = Math.max(2, section.repeatCount ?? 2);
             const passBadge = isRepeat
@@ -200,7 +212,7 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
               <div key={section.id} className="pdf-section-block">
                 <div className="flex items-baseline justify-between gap-2 mb-1.5">
                   <h2 className="font-serif-display font-sinhala text-[15px] font-bold text-[#111827]">
-                    {section.name}
+                    {sectionName}
                   </h2>
                   {isRepeat && (
                     <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
@@ -307,19 +319,19 @@ export const PrintableChordSheetModal: React.FC<PrintableChordSheetModalProps> =
         </div>
 
         {/* Optional Lyrics Section with full Sinhala Unicode support */}
-        {includeLyrics && song.lyrics.length > 0 && (
+        {includeLyrics && safeLyrics.length > 0 && (
           <div className="mt-6 pt-5 border-t border-slate-300">
             <h3 className="text-[11px] font-bold tracking-[0.2em] uppercase text-slate-500 mb-3">
               Lyrics
             </h3>
             <div className="pdf-two-column-flow">
-              {song.lyrics.map((lyr) => (
-                <div key={lyr.id} className="pdf-section-block">
+              {safeLyrics.map((lyr, lyrIdx) => (
+                <div key={lyr?.id || lyrIdx} className="pdf-section-block">
                   <p className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 font-sinhala">
-                    {lyr.label}
+                    {lyr?.label || `Section ${lyrIdx + 1}`}
                   </p>
                   <div className="font-sinhala text-[13px] leading-[1.65] text-[#111827] space-y-0.5">
-                    {lyr.lines.map((line, i) => (
+                    {(Array.isArray(lyr?.lines) ? lyr.lines : []).map((line, i) => (
                       <p key={i}>{line}</p>
                     ))}
                   </div>

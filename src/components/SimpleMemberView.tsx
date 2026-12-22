@@ -93,9 +93,9 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
       for (let guard = 0; guard < 1000; guard++) {
         const step = timeline[idx];
         if (!step) break;
-        const rawBpm = tempoOverride || step.effectiveBpm || activeSong.bpm;
+        const rawBpm = tempoOverride || step.effectiveBpm || activeSong.bpm || 92;
         const effectiveBpm = Math.max(10, rawBpm * (speed / 100));
-        const barDurationSec = (60 / effectiveBpm) * step.beatsPerBar;
+        const barDurationSec = (60 / effectiveBpm) * (step.beatsPerBar || 4);
         if (remaining < barDurationSec) {
           break;
         }
@@ -160,9 +160,17 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
     }
   }, [activeSectionId, tab]);
 
-  const displayKey = transposeKey(activeSong.key, globalTranspose);
+  const safeSections = Array.isArray(activeSong.sections) ? activeSong.sections : [];
+  const safeLyrics = Array.isArray(activeSong.lyrics) ? activeSong.lyrics : [];
+  const safeTitle = activeSong.title || 'Untitled Song';
+  const safeArtist = activeSong.artist || 'Unknown Artist';
+  const safeKey = activeSong.key || 'C';
+  const safeBpm = activeSong.bpm || 92;
+  const safeTimeSignature = activeSong.timeSignature || '4/4';
+
+  const displayKey = transposeKey(safeKey, globalTranspose);
   const effectiveBpm = Math.round(
-    (tempoOverride || currentStep?.effectiveBpm || activeSong.bpm) * (speed / 100)
+    (tempoOverride || currentStep?.effectiveBpm || safeBpm) * (speed / 100)
   );
 
   let runningBarNum = 0;
@@ -197,9 +205,9 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
           {/* Center: Song Title & Artist */}
           <div className="text-center min-w-0 flex-1">
             <h1 className="font-serif-display text-[16px] sm:text-[17px] font-bold text-[var(--text-primary)] truncate leading-tight">
-              {activeSong.title}
+              {safeTitle}
             </h1>
-            <p className="text-[11px] text-[var(--text-muted)] truncate">{activeSong.artist}</p>
+            <p className="text-[11px] text-[var(--text-muted)] truncate">{safeArtist}</p>
           </div>
 
           {/* Right: Current Key + BPM pill + Independent Theme Toggle */}
@@ -265,7 +273,10 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
         {/* Read-Only High-Contrast Stage Content */}
         {tab === 'chords' ? (
           <div className="space-y-4">
-            {activeSong.sections.map((section) => {
+            {safeSections.map((section) => {
+              if (!section) return null;
+              const sectionName = section.name || 'Section';
+              const sectionBars = Array.isArray(section.bars) ? section.bars.filter(Boolean) : [];
               if (section.isReference) {
                 return (
                   <section
@@ -273,7 +284,7 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
                     className="rounded-3xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 sm:px-5 py-3 flex items-center justify-between"
                   >
                     <h2 className="font-serif-display text-[19px] font-bold text-[var(--text-primary)]">
-                      ({section.name})
+                      ({sectionName})
                     </h2>
                     <span className="text-xs text-[var(--text-muted)] uppercase tracking-wider">
                       Reference
@@ -306,7 +317,7 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
                             : 'text-[var(--text-primary)]'
                         }`}
                       >
-                        {section.name}
+                        {sectionName}
                       </h2>
                       {isRepeatOn && (
                         <span className="px-2 py-0.5 rounded-full bg-[var(--accent-amber-tint)] border border-[#E5A958]/60 text-[11px] font-bold text-[var(--accent-amber-text)] tabular-nums shrink-0">
@@ -315,18 +326,18 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
                       )}
                     </div>
                     <span className="text-xs text-[var(--text-muted)] tabular-nums shrink-0">
-                      {activeSong.timeSignature}
+                      {safeTimeSignature}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-4 gap-2.5">
-                    {section.bars.map((bar, barIdx) => {
+                    {sectionBars.map((bar, barIdx) => {
                       const barNum = runningBarNum + 1;
                       const repeats = bar.repeat && bar.repeat > 1 ? bar.repeat : 1;
                       runningBarNum += repeats;
 
                       const isFirstInRepeat = isRepeatOn && barIdx === 0;
-                      const isLastInRepeat = isRepeatOn && barIdx === section.bars.length - 1;
+                      const isLastInRepeat = isRepeatOn && barIdx === sectionBars.length - 1;
                       const isActive = isPlaying && activeBarId === bar.id;
                       const isSplit = hasBeatSplits(bar);
                       const chordText = formatBarChordsSummary(bar, secTranspose, displayKey);
@@ -388,16 +399,18 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
           </div>
         ) : (
           <div className="rounded-3xl bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-6 space-y-6 shadow-xs">
-            {activeSong.lyrics.map((lyr) => {
-              const currentSectionObj = activeSong.sections.find((s) => s.id === activeSectionId);
+            {safeLyrics.map((lyr, lyrIdx) => {
+              const currentSectionObj = safeSections.find((s) => s?.id === activeSectionId);
+              const lyrLabel = lyr?.label || `Section ${lyrIdx + 1}`;
+              const lyrLines = Array.isArray(lyr?.lines) ? lyr.lines : [];
               const isHighlighted =
                 isPlaying &&
                 currentSectionObj &&
-                currentSectionObj.name.toLowerCase().includes(lyr.label.toLowerCase());
+                (currentSectionObj.name || '').toLowerCase().includes(lyrLabel.toLowerCase());
 
               return (
                 <div
-                  key={lyr.id}
+                  key={lyr?.id || lyrIdx}
                   ref={isHighlighted ? activeLyricRef : undefined}
                   className={`rounded-2xl transition ${
                     isHighlighted
@@ -412,10 +425,10 @@ export const SimpleMemberView: React.FC<SimpleMemberViewProps> = ({
                         : 'text-[var(--text-muted)]'
                     }`}
                   >
-                    {lyr.label}
+                    {lyrLabel}
                   </h3>
                   <div className="font-sinhala space-y-2 text-[22px] sm:text-[24px] leading-[1.7] text-[var(--text-primary)]">
-                    {lyr.lines.map((line, i) => (
+                    {lyrLines.map((line, i) => (
                       <p key={i}>{line}</p>
                     ))}
                   </div>

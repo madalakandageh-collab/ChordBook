@@ -9,7 +9,11 @@ import type {
   SectionSynthConfig,
   TimelineBar,
 } from '../types';
-import { hasBeatSplits, shouldTriggerBarVoiceCueAndCount } from '../utils/chords';
+import {
+  hasBeatSplits,
+  shouldTriggerBarVoiceCueAndCount,
+  shouldTriggerRepeatVoiceCue,
+} from '../utils/chords';
 import {
   BUNDLED_COUNT_CUES,
   BUNDLED_VOICE_CUES,
@@ -23,6 +27,7 @@ import {
   scheduleCubaseClick,
   scheduleSubdivisionClicks,
 } from './cubaseClick';
+import { getSharedAudioGraph, type SharedAudioGraph } from './globalAudioContext';
 
 export interface ChordScheduleEvent {
   rawCtx: AudioContext;
@@ -67,7 +72,7 @@ export interface PlaybackCallbacks {
   onPlaybackStart?: (
     rawCtx: AudioContext,
     initialSeedChord?: { chordStr: string; semitones: number } | null
-  ) => void;
+  ) => void | Promise<void>;
   onChordSchedule?: (event: ChordScheduleEvent) => void;
   onBeatSchedule?: (event: BeatScheduleEvent) => void;
 }
@@ -137,11 +142,16 @@ export class ChordbookAudioEngine {
   private silentAudioEl: HTMLAudioElement | null = null;
   private silentAudioUrl: string | null = null;
 
+  private startToken = 0;
+  private isScheduling = false;
+
   // Decoded AudioBuffer caches for bundled MP3 cues, 1-7 count MP3s, and user cues
+  private graph: SharedAudioGraph | null = null;
   private bundledBufferCache = new Map<string, AudioBuffer>();
   private bundledLoadPromises = new Map<string, Promise<AudioBuffer | null>>();
   private customBufferCache = new Map<string, AudioBuffer>();
   private activeVoiceSources = new Set<AudioBufferSourceNode>();
+  private activeCueWordSource: AudioBufferSourceNode | null = null;
 
   constructor(settings: MetronomeSettings, callbacks: PlaybackCallbacks) {
     this.settings = settings;
@@ -154,9 +164,11 @@ export class ChordbookAudioEngine {
 
   private handleVisibilityChange = (): void => {
     if (!this.isRunning) return;
-    void this.resumeContextIfNeeded();
-    // Pre-fill hardware lookahead buffer immediately on visibility transition
-    this.scheduler();
+    void this.resumeContextIfNeeded().then(() => {
+      if (this.isRunning) {
+        void this.scheduler();
+      }
+    });
   };
 
   private handleContextStateChange = (): void => {
@@ -169,13 +181,10 @@ export class ChordbookAudioEngine {
 
   private async resumeContextIfNeeded(): Promise<void> {
     if (this.ctx) {
-      const state = this.ctx.state as string;
-      if (state === 'suspended' || state === 'interrupted') {
-        try {
-          await this.ctx.resume();
-        } catch {
-          // Ignore resume errors outside gesture
-        }
+      try {
+        await this.ctx.resume();
+      } catch {
+        // Ignore resume errors outside gesture
       }
     }
     if (this.isRunning && this.silentAudioEl && this.silentAudioEl.paused) {
@@ -183,19 +192,41 @@ export class ChordbookAudioEngine {
     }
   }
 
-  private ensureContext(): AudioContext {
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx();
+  private createOrGetContext(): AudioContext {
+    const graph = getSharedAudioGraph();
+    if (this.ctx !== graph.ctx) {
+      if (this.ctx) {
+        this.ctx.removeEventListener('statechange', this.handleContextStateChange);
+      }
+      this.ctx = graph.ctx;
+      this.graph = graph;
       this.ctx.addEventListener('statechange', this.handleContextStateChange);
+    } else if (!this.graph) {
+      this.graph = graph;
     }
-    const state = this.ctx.state as string;
+    return graph.ctx;
+  }
+
+  private ensureContext(): AudioContext {
+    const ctx = this.createOrGetContext();
+    const state = ctx.state as string;
     if (state === 'suspended' || state === 'interrupted') {
-      void this.ctx.resume().catch(() => {});
+      void ctx.resume().catch(() => {});
     }
-    return this.ctx;
+    return ctx;
+  }
+
+  public async ensureRunningContext(): Promise<AudioContext> {
+    const ctx = this.createOrGetContext();
+    try {
+      await ctx.resume();
+    } catch {
+      // Ignore resume errors outside gesture
+    }
+    if (this.isRunning && this.silentAudioEl && this.silentAudioEl.paused) {
+      void this.silentAudioEl.play().catch(() => {});
+    }
+    return ctx;
   }
 
   private startBackgroundKeepAlive(ctx: AudioContext): void {
@@ -277,7 +308,7 @@ export class ChordbookAudioEngine {
           self.onmessage = function(e) {
             if (e.data === 'start') {
               if (id !== null) clearInterval(id);
-              id = setInterval(function() { self.postMessage('tick'); }, 25);
+              id = setInterval(function() { self.postMessage('tick'); }, 50);
             } else if (e.data === 'stop') {
               if (id !== null) { clearInterval(id); id = null; }
             }
@@ -286,7 +317,9 @@ export class ChordbookAudioEngine {
         const blob = new Blob([workerCode], { type: 'application/javascript' });
         this.workerUrl = URL.createObjectURL(blob);
         const worker = new Worker(this.workerUrl);
-        worker.onmessage = () => this.scheduler();
+        worker.onmessage = () => {
+          void this.scheduler();
+        };
         worker.postMessage('start');
         this.worker = worker;
         return;
@@ -295,7 +328,9 @@ export class ChordbookAudioEngine {
       }
     }
 
-    this.timerId = window.setInterval(() => this.scheduler(), 25);
+    this.timerId = window.setInterval(() => {
+      void this.scheduler();
+    }, 50);
   }
 
   private stopSchedulerTicker(): void {
@@ -372,29 +407,61 @@ export class ChordbookAudioEngine {
     }
   }
 
-  private playBufferWithVoiceMixer(buffer: AudioBuffer, time: number): void {
-    if (!this.ctx || this.settings.voiceVolume <= 0) return;
+  private playBufferWithVoiceMixer(
+    buffer: AudioBuffer,
+    time: number,
+    isCueWord = false
+  ): void {
+    const graph = this.graph ?? getSharedAudioGraph();
+    const ctx = graph.ctx;
+    if (this.settings.voiceVolume <= 0) return;
 
-    const source = this.ctx.createBufferSource();
+    const startAt = Math.max(ctx.currentTime, time);
+
+    // Prevent overlapping cue word playback on rapid retriggers or same-beat cues
+    if (isCueWord && this.activeCueWordSource) {
+      const prev = this.activeCueWordSource;
+      this.activeCueWordSource = null;
+      this.activeVoiceSources.delete(prev);
+      try {
+        prev.onended = null;
+        prev.stop(startAt);
+        prev.disconnect();
+      } catch {
+        // Already stopped/disconnected
+      }
+    }
+
+    const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.setValueAtTime(1.0, time); // Keep natural vocal pitch across 50%, 75%, 100%
+    source.playbackRate.setValueAtTime(1.0, startAt); // Keep natural vocal pitch across 50%, 75%, 100%
 
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0, Math.min(1.5, this.settings.voiceVolume / 100)), time);
-
-    const panner = this.ctx.createStereoPanner();
-    panner.pan.setValueAtTime(balanceToPan(this.settings.voiceBalance), time);
-
-    source.connect(gain);
-    gain.connect(panner);
-    panner.connect(this.ctx.destination);
+    // Reuse shared voice GainNode + StereoPannerNode connected to Master Gain/Limiter
+    graph.voiceGainBus.gain.setValueAtTime(
+      Math.max(0, Math.min(1.5, this.settings.voiceVolume / 100)),
+      startAt
+    );
+    graph.voicePanBus.pan.setValueAtTime(balanceToPan(this.settings.voiceBalance), startAt);
+    source.connect(graph.voiceGainBus);
 
     this.activeVoiceSources.add(source);
+    if (isCueWord) {
+      this.activeCueWordSource = source;
+    }
     source.onended = () => {
+      source.onended = null;
       this.activeVoiceSources.delete(source);
+      if (this.activeCueWordSource === source) {
+        this.activeCueWordSource = null;
+      }
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore
+      }
     };
 
-    source.start(Math.max(this.ctx.currentTime, time));
+    source.start(startAt);
   }
 
   private scheduleVoiceCue(time: number, cueLabel?: string, customCueId?: string): void {
@@ -403,12 +470,15 @@ export class ChordbookAudioEngine {
     if (customCueId) {
       const cached = this.customBufferCache.get(customCueId);
       if (cached) {
-        this.playBufferWithVoiceMixer(cached, time);
+        this.playBufferWithVoiceMixer(cached, time, true);
         return;
       }
-      void this.loadCustomCueBuffer(customCueId).then((buf) => {
+      void this.loadCustomCueBuffer(customCueId).then(async (buf) => {
         if (buf && this.isRunning && this.ctx) {
-          this.playBufferWithVoiceMixer(buf, Math.max(this.ctx.currentTime, time));
+          const ctx = await this.ensureRunningContext();
+          if (this.isRunning) {
+            this.playBufferWithVoiceMixer(buf, Math.max(ctx.currentTime, time), true);
+          }
         }
       });
       return;
@@ -419,13 +489,16 @@ export class ChordbookAudioEngine {
 
     const cached = this.bundledBufferCache.get(url);
     if (cached) {
-      this.playBufferWithVoiceMixer(cached, time);
+      this.playBufferWithVoiceMixer(cached, time, true);
       return;
     }
 
-    void this.loadBundledCueBuffer(url).then((buf) => {
+    void this.loadBundledCueBuffer(url).then(async (buf) => {
       if (buf && this.isRunning && this.ctx) {
-        this.playBufferWithVoiceMixer(buf, Math.max(this.ctx.currentTime, time));
+        const ctx = await this.ensureRunningContext();
+        if (this.isRunning) {
+          this.playBufferWithVoiceMixer(buf, Math.max(ctx.currentTime, time), true);
+        }
       }
     });
   }
@@ -438,9 +511,12 @@ export class ChordbookAudioEngine {
       this.playBufferWithVoiceMixer(cached, time);
       return;
     }
-    void this.loadBundledCueBuffer(url).then((buf) => {
+    void this.loadBundledCueBuffer(url).then(async (buf) => {
       if (buf && this.isRunning && this.ctx) {
-        this.playBufferWithVoiceMixer(buf, Math.max(this.ctx.currentTime, time));
+        const ctx = await this.ensureRunningContext();
+        if (this.isRunning) {
+          this.playBufferWithVoiceMixer(buf, Math.max(ctx.currentTime, time));
+        }
       }
     });
   }
@@ -470,7 +546,7 @@ export class ChordbookAudioEngine {
     if (params.suppressBasicChord !== undefined) this.suppressBasicChord = params.suppressBasicChord;
   }
 
-  public start(options: {
+  public async start(options: {
     timeline: TimelineBar[];
     startIndex: number;
     speedPercent: 50 | 75 | 100;
@@ -478,11 +554,14 @@ export class ChordbookAudioEngine {
     tempoOverride: number | null;
     loopEnabled: boolean;
     skipCountIn?: boolean;
-  }): void {
+  }): Promise<void> {
     this.stop(false);
     if (!options.timeline.length) return;
 
-    const ctx = this.ensureContext();
+    const token = ++this.startToken;
+    // Create/resume AudioContext immediately within the user gesture stack frame and await wake-up
+    const resumePromise = this.ensureRunningContext();
+
     this.timeline = options.timeline;
     this.currentStepIndex = Math.max(0, Math.min(options.startIndex, options.timeline.length - 1));
     this.currentBeatInBar = 0;
@@ -495,8 +574,11 @@ export class ChordbookAudioEngine {
     // Preload all 16 voice cue MP3s, 1-7 count MP3s, and custom cues used in timeline
     this.preloadAllBundledCues();
     for (const step of this.timeline) {
-      if (step.bar.customCueId) {
+      if (step?.bar?.customCueId) {
         void this.loadCustomCueBuffer(step.bar.customCueId);
+      }
+      if (step?.lastBarRepeatCustomCueId) {
+        void this.loadCustomCueBuffer(step.lastBarRepeatCustomCueId);
       }
     }
 
@@ -506,15 +588,12 @@ export class ChordbookAudioEngine {
     this.countInBeat = 0;
     this.lastUiBeatTime = 0;
 
-    this.isRunning = true;
-    this.nextNoteTime = ctx.currentTime + 0.06;
-
     // Scan preceding bars so seeking directly to an empty bar still knows the preceding chord
     let initialSeedChord: { chordStr: string; semitones: number } | null = null;
     for (let i = this.currentStepIndex - 1; i >= 0; i--) {
       const prevStep = this.timeline[i];
-      if (!prevStep) continue;
-      const prevSemitones = this.globalTranspose + prevStep.sectionTranspose;
+      if (!prevStep?.bar) continue;
+      const prevSemitones = this.globalTranspose + (prevStep.sectionTranspose || 0);
       if (hasBeatSplits(prevStep.bar) && prevStep.bar.beatChords) {
         let foundBeatChord: string | null = null;
         for (let b = prevStep.bar.beatChords.length - 1; b >= 0; b--) {
@@ -537,13 +616,24 @@ export class ChordbookAudioEngine {
       }
     }
 
-    this.callbacks.onPlaybackStart?.(ctx, initialSeedChord);
+    const ctx = await resumePromise;
+    if (token !== this.startToken) return;
+
+    this.isRunning = true;
+    await this.callbacks.onPlaybackStart?.(ctx, initialSeedChord);
+    if (token !== this.startToken || !this.isRunning) return;
+
+    await this.ensureRunningContext();
+    if (token !== this.startToken || !this.isRunning) return;
+
+    this.nextNoteTime = ctx.currentTime + 0.06;
     this.startBackgroundKeepAlive(ctx);
-    this.scheduler();
+    void this.scheduler();
     this.startSchedulerTicker();
   }
 
   public stop(notify = true): void {
+    this.startToken += 1;
     this.isRunning = false;
     this.currentStepIndex = 0;
     this.currentBeatInBar = 0;
@@ -561,12 +651,15 @@ export class ChordbookAudioEngine {
     this.scheduledTimers = [];
     for (const src of this.activeVoiceSources) {
       try {
+        src.onended = null;
         src.stop();
+        src.disconnect();
       } catch {
         // Already stopped
       }
     }
     this.activeVoiceSources.clear();
+    this.activeCueWordSource = null;
 
     if (notify) {
       this.callbacks.onStop();
@@ -589,15 +682,16 @@ export class ChordbookAudioEngine {
   }
 
   public async testVoice(cueUrl = '/cues/chorus.mp3'): Promise<void> {
-    const ctx = this.ensureContext();
+    const ctx = await this.ensureRunningContext();
     const buf = await this.loadBundledCueBuffer(cueUrl);
     if (buf) {
+      await this.ensureRunningContext();
       this.playBufferWithVoiceMixer(buf, ctx.currentTime + 0.02);
     }
   }
 
   public async playCustomCue(cue: CustomVoiceCue): Promise<void> {
-    const ctx = this.ensureContext();
+    const ctx = await this.ensureRunningContext();
     let buf = this.customBufferCache.get(cue.id);
     if (!buf) {
       try {
@@ -607,19 +701,22 @@ export class ChordbookAudioEngine {
         return;
       }
     }
+    await this.ensureRunningContext();
     this.playBufferWithVoiceMixer(buf, ctx.currentTime + 0.02);
   }
 
   private playClick(time: number, isDownbeat: boolean, isSubdivision: boolean): void {
-    if (!this.ctx || this.settings.clickVolume <= 0) return;
+    const graph = this.graph ?? getSharedAudioGraph();
+    if (this.settings.clickVolume <= 0) return;
     scheduleCubaseClick(
-      this.ctx,
-      this.ctx.destination,
+      graph.ctx,
+      graph.clickPanBus,
       time,
       isDownbeat,
       isSubdivision,
       this.settings.clickVolume,
-      this.settings.clickBalance
+      this.settings.clickBalance,
+      true
     );
   }
 
@@ -657,9 +754,10 @@ export class ChordbookAudioEngine {
     if (this.suppressBasicChord || !this.settings.chordAudioEnabled || this.settings.chordVolume <= 0) {
       return;
     }
+    const graph = this.graph ?? getSharedAudioGraph();
     scheduleChordSynth(
-      this.ctx,
-      this.ctx.destination,
+      graph.ctx,
+      graph.chordBus,
       time,
       chordStr,
       semitones,
@@ -668,27 +766,34 @@ export class ChordbookAudioEngine {
     );
   }
 
-  private scheduler(): void {
-    if (!this.isRunning || !this.ctx) return;
+  private async scheduler(): Promise<void> {
+    if (!this.isRunning || !this.ctx || this.isScheduling) return;
+    this.isScheduling = true;
 
-    // Wait cleanly for the final scheduled beat of a non-looping song to finish playing
-    if (this.pendingStopAtTime !== null) {
-      if (this.ctx.currentTime >= this.pendingStopAtTime) {
-        this.stop(true);
+    try {
+      if ((this.ctx.state as string) !== 'running') {
+        await this.ensureRunningContext();
+        if (!this.isRunning || !this.ctx) return;
       }
-      return;
-    }
 
-    // Resync gracefully if AudioContext was briefly halted by OS interruption (never burst)
-    if (this.nextNoteTime < this.ctx.currentTime - 1.0) {
-      this.nextNoteTime = this.ctx.currentTime + 0.04;
-    }
+      // Wait cleanly for the final scheduled beat of a non-looping song to finish playing
+      if (this.pendingStopAtTime !== null) {
+        if (this.ctx.currentTime >= this.pendingStopAtTime) {
+          this.stop(true);
+        }
+        return;
+      }
 
-    // Use a larger hardware lookahead when backgrounded/screen-locked so throttled wakeups never drop beats
-    const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-    const scheduleAheadTime = isHidden ? 1.5 : 0.15;
+      // Resync gracefully if AudioContext was briefly halted by OS interruption (never burst)
+      if (this.nextNoteTime < this.ctx.currentTime - 1.0) {
+        this.nextNoteTime = this.ctx.currentTime + 0.04;
+      }
 
-    while (this.nextNoteTime < this.ctx.currentTime + scheduleAheadTime) {
+      // Use a larger hardware lookahead when backgrounded/screen-locked so throttled wakeups never drop beats
+      const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      const scheduleAheadTime = isHidden ? 1.5 : 0.15;
+
+      while (this.nextNoteTime < this.ctx.currentTime + scheduleAheadTime) {
       const currentStep = this.timeline[this.currentStepIndex];
       if (!currentStep) {
         this.stop(true);
@@ -704,15 +809,17 @@ export class ChordbookAudioEngine {
         const scheduledTime = this.nextNoteTime;
         const stepIdxSnapshot = this.currentStepIndex;
 
+        const graph = this.graph ?? getSharedAudioGraph();
         this.playClick(scheduledTime, beatNum === 1, false);
         scheduleSubdivisionClicks(
-          this.ctx,
-          this.ctx.destination,
+          graph.ctx,
+          graph.clickPanBus,
           scheduledTime,
           beatDurationSec,
           this.settings.subdivision,
           this.settings.clickVolume,
-          this.settings.clickBalance
+          this.settings.clickBalance,
+          true
         );
         // Play spoken MP3 count 1-7 for the count-in bar (e.g. 1-2-3-4 for 4/4, 1-2-3 for 3/4, 1-2-3-4-5-6 for 6/8)
         this.scheduleCountNumber(scheduledTime, beatNum);
@@ -743,20 +850,22 @@ export class ChordbookAudioEngine {
 
       const beatIndex = this.currentBeatInBar;
       const beatNum = beatIndex + 1;
-      const beatsInBar = currentStep.beatsPerBar;
+      const beatsInBar = currentStep.beatsPerBar || 4;
       const scheduledTime = this.nextNoteTime;
       const stepIdxSnapshot = this.currentStepIndex;
 
+      const graph = this.graph ?? getSharedAudioGraph();
       this.playClick(scheduledTime, beatNum === 1, false);
-      const activeUnit = currentStep.bar.beatUnit || this.settings.subdivision;
+      const activeUnit = currentStep.bar?.beatUnit || this.settings.subdivision;
       scheduleSubdivisionClicks(
-        this.ctx,
-        this.ctx.destination,
+        graph.ctx,
+        graph.clickPanBus,
         scheduledTime,
         beatDurationSec,
         activeUnit,
         this.settings.clickVolume,
-        this.settings.clickBalance
+        this.settings.clickBalance,
+        true
       );
 
       this.callbacks.onBeatSchedule?.({
@@ -766,7 +875,7 @@ export class ChordbookAudioEngine {
         beatsPerBar: beatsInBar,
         beatDurationSec,
         barDurationSec: beatDurationSec * beatsInBar,
-        effectiveMeter: currentStep.effectiveMeter,
+        effectiveMeter: currentStep.effectiveMeter || '4/4',
         effectiveBpm,
         sectionId: currentStep.sectionId,
         sectionBarNumber: currentStep.sectionBarNumber,
@@ -774,8 +883,8 @@ export class ChordbookAudioEngine {
         sectionFx: currentStep.sectionFx,
       });
 
-      const totalTranspose = this.globalTranspose + currentStep.sectionTranspose;
-      if (hasBeatSplits(currentStep.bar) && currentStep.bar.beatChords) {
+      const totalTranspose = this.globalTranspose + (currentStep.sectionTranspose || 0);
+      if (hasBeatSplits(currentStep.bar) && currentStep.bar?.beatChords) {
         const beatChord = (currentStep.bar.beatChords[beatIndex] || '').trim();
         if (beatChord && beatChord !== '-') {
           let holdBeats = 1;
@@ -816,7 +925,7 @@ export class ChordbookAudioEngine {
       } else if (beatNum === 1) {
         this.playChord(
           scheduledTime,
-          currentStep.bar.chord,
+          currentStep.bar?.chord ?? '-',
           totalTranspose,
           beatDurationSec * beatsInBar,
           beatDurationSec,
@@ -827,14 +936,26 @@ export class ChordbookAudioEngine {
       }
 
       const allowLastBarVoice = shouldTriggerBarVoiceCueAndCount(currentStep);
+      const allowRepeatCue = shouldTriggerRepeatVoiceCue(currentStep);
 
-      if (allowLastBarVoice && beatNum === 1 && (currentStep.bar.cue || currentStep.bar.customCueId)) {
-        this.scheduleVoiceCue(scheduledTime, currentStep.bar.cue, currentStep.bar.customCueId);
+      if (beatNum === 1) {
+        if (allowRepeatCue) {
+          this.scheduleVoiceCue(
+            scheduledTime,
+            currentStep.lastBarRepeatCue,
+            currentStep.lastBarRepeatCustomCueId
+          );
+        } else if (
+          allowLastBarVoice &&
+          (currentStep.bar?.cue || currentStep.bar?.customCueId)
+        ) {
+          this.scheduleVoiceCue(scheduledTime, currentStep.bar.cue, currentStep.bar.customCueId);
+        }
       }
 
       // Play spoken MP3 counts 1-7 when Voice count is locked to this bar
-      if (allowLastBarVoice && currentStep.bar.voiceCountLocked) {
-        const countPattern = (currentStep.bar.countingSystem || '1 1 1 1')
+      if (allowLastBarVoice && currentStep.bar?.voiceCountLocked) {
+        const countPattern = (currentStep.bar?.countingSystem || '1 1 1 1')
           .trim()
           .split(/[\s,]+/)
           .filter(Boolean);
@@ -880,6 +1001,9 @@ export class ChordbookAudioEngine {
           }
         }
       }
+    }
+    } finally {
+      this.isScheduling = false;
     }
   }
 }

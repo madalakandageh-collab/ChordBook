@@ -77,17 +77,22 @@ export const SynthBackingTab: React.FC<SynthBackingTabProps> = ({
     }
   }, [isPlaying, activeBarId]);
 
-  const displayKey = transposeKey(song.key, song.transpose || 0);
-  const masterOn = synthSettings.masterEnabled;
-  const showTrackDetails = synthSettings.showTrackDetailsInSections ?? true;
-  const globalDrumsOn = synthSettings.drums?.enabled ?? true;
-  const globalFxOn = synthSettings.fx?.enabled ?? true;
-  const padBusActive = masterOn && !synthSettings.pad.muted;
-  const synthBusActive = masterOn && !synthSettings.synth.muted;
-  const arpBusActive = masterOn && !synthSettings.arp.muted;
-  const drumsBusActive = masterOn && globalDrumsOn && !synthSettings.drums?.muted;
-  const fxBusActive = masterOn && globalFxOn && !synthSettings.fx?.muted;
-  const playableSections = song.sections.filter((sec) => !sec.isReference);
+  const safeKey = song?.key || 'C';
+  const safeBpm = song?.bpm || 92;
+  const safeTimeSignature = song?.timeSignature || '4/4';
+  const safeTranspose = song?.transpose ?? 0;
+  const safeSections = Array.isArray(song?.sections) ? song.sections : [];
+  const displayKey = transposeKey(safeKey, safeTranspose);
+  const masterOn = Boolean(synthSettings?.masterEnabled);
+  const showTrackDetails = synthSettings?.showTrackDetailsInSections ?? true;
+  const globalDrumsOn = synthSettings?.drums?.enabled ?? true;
+  const globalFxOn = synthSettings?.fx?.enabled ?? true;
+  const padBusActive = masterOn && !synthSettings?.pad?.muted;
+  const synthBusActive = masterOn && !synthSettings?.synth?.muted;
+  const arpBusActive = masterOn && !synthSettings?.arp?.muted;
+  const drumsBusActive = masterOn && globalDrumsOn && !synthSettings?.drums?.muted;
+  const fxBusActive = masterOn && globalFxOn && !synthSettings?.fx?.muted;
+  const playableSections = safeSections.filter((sec) => sec && !sec.isReference);
 
   let runningBarNum = 0;
 
@@ -220,24 +225,27 @@ export const SynthBackingTab: React.FC<SynthBackingTabProps> = ({
             </p>
           </div>
           <span className="px-3 py-1 rounded-full bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] tabular-nums">
-            Key {displayKey} · {song.bpm} BPM · {song.timeSignature}
+            Key {displayKey} · {safeBpm} BPM · {safeTimeSignature}
           </span>
         </div>
 
         <div className="space-y-3.5 max-h-[360px] overflow-y-auto pr-1">
-          {song.sections.map((section: Section) => {
+          {safeSections.map((section: Section) => {
+            if (!section) return null;
+            const sectionName = section.name || 'Section';
+            const sectionBars = Array.isArray(section.bars) ? section.bars.filter(Boolean) : [];
             if (section.isReference) {
               return (
                 <div
                   key={section.id}
                   className="px-3 py-2 rounded-xl bg-[var(--bg-recessed)] border border-dashed border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-muted)]"
                 >
-                  ({section.name})
+                  ({sectionName})
                 </div>
               );
             }
 
-            const secTranspose = (song.transpose || 0) + (section.transpose || 0);
+            const secTranspose = safeTranspose + (section.transpose || 0);
             const secTotalBars = Math.max(1, getSectionTotalBars(section));
             const activePadLayers = getNormalizedPadLayers(section.multiPad).filter((l) => l.enabled);
             const activeSynthLayers = getNormalizedSynthLayers(section.synth).filter((l) => l.enabled);
@@ -326,7 +334,7 @@ export const SynthBackingTab: React.FC<SynthBackingTabProps> = ({
                 </div>
 
                 <div className="grid grid-cols-4 gap-2">
-                  {section.bars.map((bar: Bar) => {
+                  {sectionBars.map((bar: Bar) => {
                     const barNum = runningBarNum + 1;
                     const repeats = bar.repeat && bar.repeat > 1 ? bar.repeat : 1;
                     runningBarNum += repeats;

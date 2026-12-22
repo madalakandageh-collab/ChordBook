@@ -6,23 +6,21 @@ interface ProUpgradeModalProps {
   isPro: boolean;
   reasonText?: string | null;
   onUnlocked: () => void;
-  onToggleTestPro: () => void;
   onClose: () => void;
 }
 
 const PRO_BENEFITS = [
-  'Remove All Ads',
-  'Unlimited Songs (20+)',
+  'Unlimited Songs',
   'Scan Chord Sheet',
   'Synth & Backing',
   'Live Mode & Local Wi-Fi',
+  'Direct Audio Track Export',
 ];
 
 export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   isPro,
   reasonText,
   onUnlocked,
-  onToggleTestPro,
   onClose,
 }) => {
   const [busyAction, setBusyAction] = useState<'purchase' | 'restore' | null>(null);
@@ -71,14 +69,14 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                 CHORDBOOK PRO
               </p>
               <h2 className="font-serif-display text-2xl font-bold text-[var(--text-primary)] leading-tight">
-                Upgrade to Pro
+                {isPro ? 'All Features Unlocked' : 'Upgrade to Pro'}
               </h2>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Upgrade to Pro modal"
+            aria-label="Close Pro modal"
             className="w-9 h-9 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center shrink-0 transition"
           >
             <X className="w-4 h-4" />
@@ -108,64 +106,56 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
           </div>
         )}
 
-        <div className="space-y-2.5">
+        {isPro ? (
           <button
             type="button"
-            disabled={busyAction !== null}
-            onClick={() => void handleGoPro()}
-            className="w-full h-12 rounded-full bg-[#E5A958] hover:bg-[#ecb66c] active:scale-[0.99] text-[#121212] font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#E5A958]/20 transition disabled:opacity-60"
+            onClick={onClose}
+            className="w-full h-12 rounded-full bg-[#E5A958] hover:bg-[#ecb66c] active:scale-[0.99] text-[#121212] font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#E5A958]/20 transition"
           >
-            {busyAction === 'purchase' ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Processing…</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4" />
-                <span>Go Pro</span>
-              </>
-            )}
+            <Check className="w-4 h-4 stroke-[2.5]" />
+            <span>Continue</span>
           </button>
-
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void handleRestore()}
-            className="w-full h-10 rounded-full bg-[var(--bg-recessed)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition disabled:opacity-60"
-          >
-            {busyAction === 'restore' ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Checking purchases…</span>
-              </>
-            ) : (
-              <>
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restore Purchases</span>
-              </>
-            )}
-          </button>
-
-          <div className="pt-2 border-t border-[var(--border-subtle)]">
+        ) : (
+          <div className="space-y-2.5">
             <button
               type="button"
-              onClick={onToggleTestPro}
-              className="w-full px-3.5 py-2 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-between gap-2 transition"
+              disabled={busyAction !== null}
+              onClick={() => void handleGoPro()}
+              className="w-full h-12 rounded-full bg-[#E5A958] hover:bg-[#ecb66c] active:scale-[0.99] text-[#121212] font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#E5A958]/20 transition disabled:opacity-60"
             >
-              <span>Toggle Test Pro Mode (Dev Only)</span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
-                  isPro
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                    : 'bg-[var(--bg-recessed)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-                }`}
-              >
-                {isPro ? 'PRO ON' : 'FREE'}
-              </span>
+              {busyAction === 'purchase' ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Processing…</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  <span>Go Pro</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleRestore()}
+              className="w-full h-10 rounded-full bg-[var(--bg-recessed)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+            >
+              {busyAction === 'restore' ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Checking purchases…</span>
+                </>
+              ) : (
+                <>
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restore Purchases</span>
+                </>
+              )}
             </button>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

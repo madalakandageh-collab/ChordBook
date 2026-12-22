@@ -119,17 +119,18 @@ export const SectionLayerDotsCluster: React.FC<SectionLayerDotsClusterProps> = (
   onOpen,
   className = '',
 }) => {
-  const padLayers = getNormalizedPadLayers(section.multiPad);
-  const synthLayers = getNormalizedSynthLayers(section.synth);
-  const arpLayers = getNormalizedArpLayers(section.arp);
-  const drumLayers = getNormalizedDrumLayers(section.drums);
-  const fxLayers = getNormalizedFxLayers(section.fx);
+  if (!section) return null;
+  const padLayers = getNormalizedPadLayers(section?.multiPad);
+  const synthLayers = getNormalizedSynthLayers(section?.synth);
+  const arpLayers = getNormalizedArpLayers(section?.arp);
+  const drumLayers = getNormalizedDrumLayers(section?.drums);
+  const fxLayers = getNormalizedFxLayers(section?.fx);
 
   const padOn = padLayers.some((l) => l.enabled);
   const synthOn = synthLayers.some((l) => l.enabled);
   const arpOn = arpLayers.some((l) => l.enabled);
-  const drumsOn = Boolean(section.drums?.enabled) && drumLayers.some((l) => l.enabled);
-  const fxOn = Boolean(section.fx?.enabled) && fxLayers.some((l) => l.enabled);
+  const drumsOn = Boolean(section?.drums?.enabled) && drumLayers.some((l) => l.enabled);
+  const fxOn = Boolean(section?.fx?.enabled) && fxLayers.some((l) => l.enabled);
 
   const stop = (e: React.SyntheticEvent) => {
     e.stopPropagation();
@@ -298,15 +299,16 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [customBarsInput, setCustomBarsInput] = useState<string>('');
 
+  const sectionName = section?.name || 'Section';
   const sectionTotalBars = Math.max(1, getSectionTotalBars(section));
-  const beatsPerBar = Math.max(1, parseMeterBeats(songTimeSignature));
+  const beatsPerBar = Math.max(1, parseMeterBeats(songTimeSignature || '4/4'));
   const safeBpm = Math.max(40, Math.min(240, songBpm || 92));
   const barDurationSec = (60 / safeBpm) * beatsPerBar;
 
   const padConfig: SectionMultiPadConfig = {
     ...DEFAULT_SECTION_MULTI_PAD,
     endBar: sectionTotalBars,
-    ...(section.multiPad || {}),
+    ...(section?.multiPad || {}),
   };
   const padLayers: PadLayerEntry[] = useMemo(() => {
     const list = getNormalizedPadLayers(padConfig);
@@ -316,7 +318,7 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
   const synthConfig: SectionSynthConfig = {
     ...DEFAULT_SECTION_SYNTH,
     endBar: sectionTotalBars,
-    ...(section.synth || {}),
+    ...(section?.synth || {}),
   };
   const synthLayers: SynthLayerEntry[] = useMemo(() => {
     const list = getNormalizedSynthLayers(synthConfig);
@@ -326,7 +328,7 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
   const arpConfig: SectionArpConfig = {
     ...DEFAULT_SECTION_ARP,
     endBar: sectionTotalBars,
-    ...(section.arp || {}),
+    ...(section?.arp || {}),
   };
   const arpLayers: ArpLayerEntry[] = useMemo(() => {
     const list = getNormalizedArpLayers(arpConfig);
@@ -336,7 +338,7 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
   const drumsConfig: SectionDrumsConfig = {
     ...DEFAULT_SECTION_DRUMS,
     endBar: sectionTotalBars,
-    ...(section.drums || {}),
+    ...(section?.drums || {}),
   };
   const drumLayers: DrumLayerEntry[] = useMemo(() => {
     const list = getNormalizedDrumLayers(drumsConfig);
@@ -346,10 +348,10 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
   const fxConfig: SectionFxConfig = useMemo(
     () => ({
       ...DEFAULT_SECTION_FX,
-      ...(section.fx || {}),
-      effects: getNormalizedFxLayers(section.fx),
+      ...(section?.fx || {}),
+      effects: getNormalizedFxLayers(section?.fx),
     }),
-    [section.fx]
+    [section?.fx]
   );
   const fxLayers: FxLayerEntry[] = fxConfig.effects;
   const safeFxIdx = fxLayers.length > 0 ? Math.max(0, Math.min(fxLayers.length - 1, selectedFxIndex)) : 0;
@@ -374,7 +376,7 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
         .sort((a, b) => a - b);
       setCustomBarsInput(bars.join(', '));
     }
-  }, [activeLayer, safeLayerIdx, section.id]);
+  }, [activeLayer, safeLayerIdx, section?.id]);
 
   const padAnyOn = padLayers.some((l) => l.enabled);
   const synthAnyOn = synthLayers.some((l) => l.enabled);
@@ -781,7 +783,7 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
                   />
                 </div>
                 <h3 className="font-serif-display text-xl font-bold text-[var(--text-primary)] truncate">
-                  {section.name}{' '}
+                  {sectionName}{' '}
                   <span className="text-xs font-sans font-normal text-[var(--text-muted)]">
                     ({sectionTotalBars} {sectionTotalBars === 1 ? 'bar' : 'bars'})
                   </span>
@@ -995,7 +997,7 @@ export const SectionLayerModal: React.FC<SectionLayerModalProps> = ({
                     </div>
                     <div>
                       <p className="text-sm font-bold text-[var(--text-primary)]">
-                        No FX or Risers added to {section.name} yet
+                        No FX or Risers added to {sectionName} yet
                       </p>
                       <p className="text-xs text-[var(--text-muted)] mt-1 max-w-sm mx-auto">
                         Add risers, reverse cymbals, sub drops, cinematic impacts, or textures positioned on any bar &amp; beat.

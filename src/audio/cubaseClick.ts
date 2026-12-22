@@ -12,6 +12,7 @@ import {
   chordToMidiNotes,
   hasBeatSplits,
   shouldTriggerBarVoiceCueAndCount,
+  shouldTriggerRepeatVoiceCue,
 } from '../utils/chords';
 import {
   getCustomVoiceCue,
@@ -40,16 +41,37 @@ export function scheduleCubaseClick(
   isDownbeat: boolean,
   isSubdivision: boolean,
   clickVolume: number,
-  clickBalance: BalanceSide
+  clickBalance: BalanceSide,
+  reusePanner = false
 ): void {
   if (clickVolume <= 0) return;
 
   const baseLevel = clickVolume / 100;
   const vol = baseLevel * (isSubdivision ? 0.36 : isDownbeat ? 0.96 : 0.68);
 
-  const panner = ctx.createStereoPanner();
-  panner.pan.setValueAtTime(balanceToPan(clickBalance), time);
-  panner.connect(destination);
+  let localPanner: StereoPannerNode | null = null;
+  let targetNode: AudioNode = destination;
+  if (reusePanner && destination instanceof StereoPannerNode) {
+    destination.pan.setValueAtTime(balanceToPan(clickBalance), time);
+  } else {
+    localPanner = ctx.createStereoPanner();
+    localPanner.pan.setValueAtTime(balanceToPan(clickBalance), time);
+    localPanner.connect(destination);
+    targetNode = localPanner;
+  }
+
+  let remainingOscs = isSubdivision ? 1 : 2;
+  const releaseLocalPanner = () => {
+    remainingOscs -= 1;
+    if (remainingOscs <= 0 && localPanner) {
+      try {
+        localPanner.disconnect();
+      } catch {
+        // Ignore
+      }
+      localPanner = null;
+    }
+  };
 
   // Primary woody/digital body oscillator
   const bodyOsc = ctx.createOscillator();
@@ -68,7 +90,18 @@ export function scheduleCubaseClick(
   bodyGain.gain.exponentialRampToValueAtTime(0.0001, time + decaySec);
 
   bodyOsc.connect(bodyGain);
-  bodyGain.connect(panner);
+  bodyGain.connect(targetNode);
+
+  bodyOsc.onended = () => {
+    bodyOsc.onended = null;
+    try {
+      bodyOsc.disconnect();
+      bodyGain.disconnect();
+    } catch {
+      // Ignore
+    }
+    releaseLocalPanner();
+  };
 
   bodyOsc.start(time);
   bodyOsc.stop(time + decaySec + 0.005);
@@ -88,7 +121,18 @@ export function scheduleCubaseClick(
     snapGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.009);
 
     snapOsc.connect(snapGain);
-    snapGain.connect(panner);
+    snapGain.connect(targetNode);
+
+    snapOsc.onended = () => {
+      snapOsc.onended = null;
+      try {
+        snapOsc.disconnect();
+        snapGain.disconnect();
+      } catch {
+        // Ignore
+      }
+      releaseLocalPanner();
+    };
 
     snapOsc.start(time);
     snapOsc.stop(time + 0.012);
@@ -102,7 +146,8 @@ export function scheduleSubdivisionClicks(
   beatDurationSec: number,
   unit: BeatUnit,
   clickVolume: number,
-  clickBalance: BalanceSide
+  clickBalance: BalanceSide,
+  reusePanner = false
 ): void {
   if (unit === 'Eighth') {
     scheduleCubaseClick(
@@ -112,7 +157,8 @@ export function scheduleSubdivisionClicks(
       false,
       true,
       clickVolume,
-      clickBalance
+      clickBalance,
+      reusePanner
     );
   } else if (unit === 'Dotted') {
     scheduleCubaseClick(
@@ -122,7 +168,8 @@ export function scheduleSubdivisionClicks(
       false,
       true,
       clickVolume,
-      clickBalance
+      clickBalance,
+      reusePanner
     );
   } else if (unit === 'Triplet') {
     scheduleCubaseClick(
@@ -132,7 +179,8 @@ export function scheduleSubdivisionClicks(
       false,
       true,
       clickVolume,
-      clickBalance
+      clickBalance,
+      reusePanner
     );
     scheduleCubaseClick(
       ctx,
@@ -141,7 +189,8 @@ export function scheduleSubdivisionClicks(
       false,
       true,
       clickVolume,
-      clickBalance
+      clickBalance,
+      reusePanner
     );
   }
 }
@@ -176,11 +225,29 @@ export function scheduleChordSynth(
   filter.connect(masterGain);
   masterGain.connect(destination);
 
+  let remainingOscs = notes.length;
   for (const midi of notes) {
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(midiToFreq(midi), time);
     osc.connect(filter);
+    osc.onended = () => {
+      osc.onended = null;
+      try {
+        osc.disconnect();
+      } catch {
+        // Ignore
+      }
+      remainingOscs -= 1;
+      if (remainingOscs <= 0) {
+        try {
+          filter.disconnect();
+          masterGain.disconnect();
+        } catch {
+          // Ignore
+        }
+      }
+    };
     osc.start(time);
     osc.stop(time + tailDur + 0.05);
   }
@@ -189,18 +256,19 @@ export function scheduleChordSynth(
 export function estimateSongDurationSeconds(song: Song, countInBar: boolean): number {
   const timeline = buildSongTimeline(song, {}, null);
   if (!timeline.length) return 0;
+  const safeSongBpm = Number.isFinite(Number(song?.bpm)) && Number(song?.bpm) > 0 ? Number(song?.bpm) : 92;
 
   let totalSec = 0;
   if (countInBar) {
     const first = timeline[0];
-    const beatSec = 60 / Math.max(10, Math.min(300, first.effectiveBpm || song.bpm));
-    totalSec += beatSec * first.beatsPerBar;
+    const beatSec = 60 / Math.max(10, Math.min(300, first?.effectiveBpm || safeSongBpm));
+    totalSec += beatSec * (first?.beatsPerBar || 4);
   }
 
   for (const step of timeline) {
-    const bpm = Math.max(10, Math.min(300, step.effectiveBpm || song.bpm));
+    const bpm = Math.max(10, Math.min(300, step?.effectiveBpm || safeSongBpm));
     const beatSec = 60 / bpm;
-    totalSec += beatSec * step.beatsPerBar;
+    totalSec += beatSec * (step?.beatsPerBar || 4);
   }
 
   return totalSec;
@@ -235,17 +303,24 @@ export async function renderSongAudioOffline(options: {
   const neededCustomIds = new Set<string>();
 
   if (settings.countInBar) {
-    const firstBeats = timeline[0].beatsPerBar;
+    const firstBeats = timeline[0]?.beatsPerBar || 4;
     for (let b = 1; b <= firstBeats; b++) {
       neededUrls.add(resolveCountCueUrl(b));
     }
   }
 
   for (const step of timeline) {
+    if (!step?.bar) continue;
     if (step.bar.customCueId) {
       neededCustomIds.add(step.bar.customCueId);
     } else if (step.bar.cue) {
       const url = resolveBundledCueUrl(step.bar.cue);
+      if (url) neededUrls.add(url);
+    }
+    if (step.lastBarRepeatCustomCueId) {
+      neededCustomIds.add(step.lastBarRepeatCustomCueId);
+    } else if (step.lastBarRepeatCue) {
+      const url = resolveBundledCueUrl(step.lastBarRepeatCue);
       if (url) neededUrls.add(url);
     }
 
@@ -254,7 +329,7 @@ export async function renderSongAudioOffline(options: {
         .trim()
         .split(/[\s,]+/)
         .filter(Boolean);
-      for (let b = 1; b <= step.beatsPerBar; b++) {
+      for (let b = 1; b <= (step.beatsPerBar || 4); b++) {
         const token = pattern[(b - 1) % Math.max(1, pattern.length)] || String(b);
         const parsed = parseInt(token, 10);
         if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 7) {
@@ -313,16 +388,19 @@ export async function renderSongAudioOffline(options: {
   let cursorTime = 0.04; // Tiny 40ms lead-in so first transient isn't clipped
   const events: ScheduledBeatEvent[] = [];
 
+  const safeSongBpm = Number.isFinite(Number(song?.bpm)) && Number(song?.bpm) > 0 ? Number(song?.bpm) : 92;
+
   if (settings.countInBar) {
     const first = timeline[0];
-    const countBpm = Math.max(10, Math.min(300, first.effectiveBpm || song.bpm));
+    const countBpm = Math.max(10, Math.min(300, first?.effectiveBpm || safeSongBpm));
     const beatSec = 60 / countBpm;
-    for (let b = 1; b <= first.beatsPerBar; b++) {
+    const firstBeats = first?.beatsPerBar || 4;
+    for (let b = 1; b <= firstBeats; b++) {
       events.push({
         time: cursorTime,
         beatDurationSec: beatSec,
         beatNum: b,
-        beatsInBar: first.beatsPerBar,
+        beatsInBar: firstBeats,
         isCountIn: true,
         step: first,
       });
@@ -331,14 +409,16 @@ export async function renderSongAudioOffline(options: {
   }
 
   for (const step of timeline) {
-    const bpm = Math.max(10, Math.min(300, step.effectiveBpm || song.bpm));
+    if (!step?.bar) continue;
+    const bpm = Math.max(10, Math.min(300, step.effectiveBpm || safeSongBpm));
     const beatSec = 60 / bpm;
-    for (let b = 1; b <= step.beatsPerBar; b++) {
+    const beatsInBar = step.beatsPerBar || 4;
+    for (let b = 1; b <= beatsInBar; b++) {
       events.push({
         time: cursorTime,
         beatDurationSec: beatSec,
         beatNum: b,
-        beatsInBar: step.beatsPerBar,
+        beatsInBar,
         isCountIn: false,
         step,
       });
@@ -371,7 +451,7 @@ export async function renderSongAudioOffline(options: {
   for (const ev of events) {
     const activeUnit = ev.isCountIn
       ? settings.subdivision
-      : ev.step.bar.beatUnit || settings.subdivision;
+      : ev.step?.bar?.beatUnit || settings.subdivision;
 
     // 1. Cubase-style click + subdivisions
     scheduleCubaseClick(
@@ -400,20 +480,30 @@ export async function renderSongAudioOffline(options: {
     }
 
     const allowLastBarVoice = shouldTriggerBarVoiceCueAndCount(ev.step);
+    const allowRepeatCue = shouldTriggerRepeatVoiceCue(ev.step);
 
-    // 2. Bar beat 1 voice cue (bundled or custom recorded/imported)
-    if (allowLastBarVoice && ev.beatNum === 1) {
-      if (ev.step.bar.customCueId) {
-        scheduleVoiceBuffer(customBuffers.get(ev.step.bar.customCueId), ev.time);
-      } else if (ev.step.bar.cue) {
-        const url = resolveBundledCueUrl(ev.step.bar.cue);
-        if (url) scheduleVoiceBuffer(urlBuffers.get(url), ev.time);
+    // 2. Bar beat 1 voice cue (repeat-only cue takes priority on repeat pass to prevent overlap)
+    if (ev.beatNum === 1) {
+      if (allowRepeatCue) {
+        if (ev.step.lastBarRepeatCustomCueId) {
+          scheduleVoiceBuffer(customBuffers.get(ev.step.lastBarRepeatCustomCueId), ev.time);
+        } else if (ev.step.lastBarRepeatCue) {
+          const url = resolveBundledCueUrl(ev.step.lastBarRepeatCue);
+          if (url) scheduleVoiceBuffer(urlBuffers.get(url), ev.time);
+        }
+      } else if (allowLastBarVoice) {
+        if (ev.step?.bar?.customCueId) {
+          scheduleVoiceBuffer(customBuffers.get(ev.step.bar.customCueId), ev.time);
+        } else if (ev.step?.bar?.cue) {
+          const url = resolveBundledCueUrl(ev.step.bar.cue);
+          if (url) scheduleVoiceBuffer(urlBuffers.get(url), ev.time);
+        }
       }
     }
 
     // 3. Locked Bar Counting System 1..7 MP3
-    if (allowLastBarVoice && ev.step.bar.voiceCountLocked) {
-      const pattern = (ev.step.bar.countingSystem || '1 1 1 1')
+    if (allowLastBarVoice && ev.step?.bar?.voiceCountLocked) {
+      const pattern = (ev.step.bar?.countingSystem || '1 1 1 1')
         .trim()
         .split(/[\s,]+/)
         .filter(Boolean);
@@ -425,8 +515,8 @@ export async function renderSongAudioOffline(options: {
     }
 
     // 4. Optional Chords in Full Mix mode (supports beat split chords!)
-    if (mixMode === 'full-mix' && settings.chordVolume > 0) {
-      const totalTranspose = (song.transpose || 0) + ev.step.sectionTranspose;
+    if (mixMode === 'full-mix' && settings.chordVolume > 0 && ev.step?.bar) {
+      const totalTranspose = (song?.transpose || 0) + (ev.step.sectionTranspose || 0);
       if (hasBeatSplits(ev.step.bar) && ev.step.bar.beatChords) {
         const beatChord = (ev.step.bar.beatChords[ev.beatNum - 1] || '').trim();
         if (beatChord && beatChord !== '-') {
@@ -452,7 +542,7 @@ export async function renderSongAudioOffline(options: {
           offlineCtx,
           offlineCtx.destination,
           ev.time,
-          ev.step.bar.chord,
+          ev.step.bar.chord ?? '-',
           totalTranspose,
           ev.beatDurationSec * ev.beatsInBar,
           settings.chordVolume

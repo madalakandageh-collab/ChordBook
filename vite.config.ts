@@ -8,6 +8,38 @@ import {VitePWA} from 'vite-plugin-pwa';
 export default defineConfig(() => {
   return {
     plugins: [
+      {
+        name: 'safe-pwa-dev-entrypoint',
+        apply: 'serve',
+        enforce: 'pre',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            if (req.url?.startsWith('/@vite-plugin-pwa/pwa-entry-point-loaded')) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/javascript');
+              res.setHeader('Cache-Control', 'no-store');
+              res.end('export default function registerDevSW() {}\n');
+              return;
+            }
+            next();
+          });
+        },
+        resolveId(id) {
+          if (
+            id === '/@vite-plugin-pwa/pwa-entry-point-loaded' ||
+            id === '\0/@vite-plugin-pwa/pwa-entry-point-loaded'
+          ) {
+            return '\0safe-pwa-dev-entrypoint';
+          }
+          return undefined;
+        },
+        load(id) {
+          if (id === '\0safe-pwa-dev-entrypoint') {
+            return 'export default function registerDevSW() {}\n';
+          }
+          return undefined;
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({

@@ -40,6 +40,7 @@ import {
   isBarInSectionLayerRange,
   shouldTriggerBarVoiceCueAndCount,
   shouldTriggerDrumFill,
+  shouldTriggerRepeatVoiceCue,
 } from '../utils/chords';
 import {
   getCustomVoiceCue,
@@ -483,6 +484,20 @@ function isEmptyChordToken(chordStr: string | undefined | null): boolean {
   return !clean || clean === '-' || clean === '—';
 }
 
+function safeMidiListToNotes(midis: number[]): string[] {
+  const notes: string[] = [];
+  for (const m of midis) {
+    if (!Number.isFinite(m)) continue;
+    const clamped = Math.max(24, Math.min(108, Math.round(m)));
+    try {
+      notes.push(Tone.Midi(clamped).toNote());
+    } catch {
+      // Ignore unconvertible MIDI values
+    }
+  }
+  return notes;
+}
+
 function buildChordNotes(chordStr: string, semitones: number) {
   const midiNotes = chordToMidiNotes(chordStr, semitones);
   if (!midiNotes.length) {
@@ -498,19 +513,19 @@ function buildChordNotes(chordStr: string, semitones: number) {
   }
 
   const root = midiNotes[0];
-  const synthNotes = midiNotes.map((m) => Tone.Midi(m + 12).toNote()); // C4..B4 warm comping register
-  const bassNotes = Array.from(new Set([root - 12, root])).map((m) => Tone.Midi(m).toNote());
+  const third = midiNotes[1] ?? root + 4;
+  const topNote = midiNotes[midiNotes.length - 1] ?? root;
+  const synthNotes = safeMidiListToNotes(midiNotes.map((m) => m + 12)); // C4..B4 warm comping register
+  const bassNotes = safeMidiListToNotes(Array.from(new Set([root - 12, root])));
   const padRaw = [root, ...midiNotes.map((m) => m + 12)];
-  const padNotes = Array.from(new Set(padRaw)).map((m) => Tone.Midi(m).toNote());
+  const padNotes = safeMidiListToNotes(Array.from(new Set(padRaw)));
   const droneRaw = [root, root + 7, root + 12];
-  const droneNotes = Array.from(new Set(droneRaw)).map((m) => Tone.Midi(m).toNote());
-  const swellUpperNotes = [root + 12, midiNotes[midiNotes.length - 1] + 24].map((m) =>
-    Tone.Midi(m).toNote()
-  );
+  const droneNotes = safeMidiListToNotes(Array.from(new Set(droneRaw)));
+  const swellUpperNotes = safeMidiListToNotes([root + 12, topNote + 24]);
   const arpRaw = [...midiNotes.map((m) => m + 12), root + 24];
-  const arpNotes = arpRaw.map((m) => Tone.Midi(m).toNote());
-  const bassArpRaw = [root - 12, root - 5, root, root - 12 + (midiNotes[1] - root)];
-  const bassArpNotes = bassArpRaw.map((m) => Tone.Midi(m).toNote());
+  const arpNotes = safeMidiListToNotes(arpRaw);
+  const bassArpRaw = [root - 12, root - 5, root, root - 12 + (third - root)];
+  const bassArpNotes = safeMidiListToNotes(bassArpRaw);
 
   return { synthNotes, bassNotes, padNotes, droneNotes, swellUpperNotes, arpNotes, bassArpNotes };
 }
@@ -1225,57 +1240,64 @@ function scheduleSectionPadPattern(
     params.chordStr,
     params.semitones
   );
-  if (!padNotes.length) return;
+  if (!padNotes.length || !Number.isFinite(params.time)) return;
 
-  const gateDur = Math.max(0.08, params.durationSec * 0.96);
+  const safeDur = Math.max(0.08, Number.isFinite(params.durationSec) ? params.durationSec : 0.5);
+  const safeBeat = Math.max(0.12, Number.isFinite(params.beatDurationSec) ? params.beatDurationSec : 0.5);
+  const gateDur = Math.max(0.08, safeDur * 0.96);
 
-  switch (params.pattern) {
-    case 'Pulse': {
-      const beatSec = Math.max(0.12, params.beatDurationSec);
-      const count = Math.max(1, Math.min(12, Math.round(params.durationSec / beatSec)));
-      for (let i = 0; i < count; i++) {
-        const hitTime = params.time + i * beatSec;
-        const hitDur = Math.max(0.08, beatSec * 0.72);
-        const vel = i === 0 ? 0.74 : 0.52;
-        padPoly.triggerAttackRelease(padNotes, hitDur, hitTime, vel);
+  try {
+    switch (params.pattern) {
+      case 'Pulse': {
+        const count = Math.max(1, Math.min(12, Math.round(safeDur / safeBeat)));
+        for (let i = 0; i < count; i++) {
+          const hitTime = params.time + i * safeBeat;
+          const hitDur = Math.max(0.08, safeBeat * 0.72);
+          const vel = i === 0 ? 0.74 : 0.52;
+          padPoly.triggerAttackRelease(padNotes, hitDur, hitTime, vel);
+        }
+        break;
       }
-      break;
-    }
-    case 'Rhythmic Gate': {
-      const eighthSec = Math.max(0.09, params.beatDurationSec / 2);
-      const count = Math.max(1, Math.min(24, Math.round(params.durationSec / eighthSec)));
-      for (let i = 0; i < count; i++) {
-        if (i % 4 === 3) continue; // syncopated breather
-        const hitTime = params.time + i * eighthSec;
-        const hitDur = Math.max(0.06, eighthSec * 0.62);
-        const vel = i % 2 === 0 ? 0.72 : 0.48;
-        padPoly.triggerAttackRelease(padNotes, hitDur, hitTime, vel);
+      case 'Rhythmic Gate': {
+        const eighthSec = Math.max(0.09, safeBeat / 2);
+        const count = Math.max(1, Math.min(24, Math.round(safeDur / eighthSec)));
+        for (let i = 0; i < count; i++) {
+          if (i % 4 === 3) continue; // syncopated breather
+          const hitTime = params.time + i * eighthSec;
+          const hitDur = Math.max(0.06, eighthSec * 0.62);
+          const vel = i % 2 === 0 ? 0.72 : 0.48;
+          padPoly.triggerAttackRelease(padNotes, hitDur, hitTime, vel);
+        }
+        break;
       }
-      break;
-    }
-    case 'Swell': {
-      padPoly.triggerAttackRelease(padNotes, gateDur, params.time, 0.44);
-      if (swellUpperNotes.length > 0 && params.durationSec > 0.35) {
-        const bloomDelay = params.durationSec * 0.38;
-        const bloomDur = Math.max(0.1, params.durationSec * 0.58);
-        padPoly.triggerAttackRelease(
-          swellUpperNotes,
-          bloomDur,
-          params.time + bloomDelay,
-          0.74
-        );
+      case 'Swell': {
+        padPoly.triggerAttackRelease(padNotes, gateDur, params.time, 0.44);
+        if (swellUpperNotes.length > 0 && safeDur > 0.35) {
+          const bloomDelay = safeDur * 0.38;
+          const bloomDur = Math.max(0.1, safeDur * 0.58);
+          padPoly.triggerAttackRelease(
+            swellUpperNotes,
+            bloomDur,
+            params.time + bloomDelay,
+            0.74
+          );
+        }
+        break;
       }
-      break;
+      case 'Octave Drone': {
+        if (droneNotes.length > 0) {
+          padPoly.triggerAttackRelease(droneNotes, gateDur, params.time, 0.7);
+        }
+        break;
+      }
+      case 'Sustain':
+      default: {
+        padPoly.triggerAttackRelease(padNotes, gateDur, params.time, 0.72);
+        break;
+      }
     }
-    case 'Octave Drone': {
-      padPoly.triggerAttackRelease(droneNotes, gateDur, params.time, 0.7);
-      break;
-    }
-    case 'Sustain':
-    default: {
-      padPoly.triggerAttackRelease(padNotes, gateDur, params.time, 0.72);
-      break;
-    }
+  } catch {
+    // Ignore transient Tone scheduling errors if context/voice disposed
   }
 }
 
@@ -1294,45 +1316,49 @@ function scheduleSectionSynthPattern(
   const { synthNotes, bassNotes } = buildChordNotes(params.chordStr, params.semitones);
   const isBassPreset = BASS_SYNTH_PRESETS.has(params.tone);
   const activeNotes = isBassPreset ? bassNotes : synthNotes;
-  if (!activeNotes.length) return;
+  if (!activeNotes.length || !Number.isFinite(params.time)) return;
 
-  const gateDur = Math.max(0.08, params.durationSec * 0.96);
+  const safeDur = Math.max(0.08, Number.isFinite(params.durationSec) ? params.durationSec : 0.5);
+  const safeBeat = Math.max(0.12, Number.isFinite(params.beatDurationSec) ? params.beatDurationSec : 0.5);
+  const gateDur = Math.max(0.08, safeDur * 0.96);
 
-  switch (params.pattern) {
-    case 'Stabs': {
-      const beatSec = Math.max(0.12, params.beatDurationSec);
-      const totalBeats = Math.max(1, Math.min(12, Math.round(params.durationSec / beatSec)));
-      for (let i = 0; i < totalBeats; i++) {
-        if (i === 0 || i === 2 || (totalBeats >= 6 && i === 3)) {
-          const hitTime = params.time + i * beatSec;
-          const hitDur = Math.max(0.08, Math.min(0.32, beatSec * 0.52));
-          synthPoly.triggerAttackRelease(activeNotes, hitDur, hitTime, i === 0 ? 0.85 : 0.7);
+  try {
+    switch (params.pattern) {
+      case 'Stabs': {
+        const totalBeats = Math.max(1, Math.min(12, Math.round(safeDur / safeBeat)));
+        for (let i = 0; i < totalBeats; i++) {
+          if (i === 0 || i === 2 || (totalBeats >= 6 && i === 3)) {
+            const hitTime = params.time + i * safeBeat;
+            const hitDur = Math.max(0.08, Math.min(0.32, safeBeat * 0.52));
+            synthPoly.triggerAttackRelease(activeNotes, hitDur, hitTime, i === 0 ? 0.85 : 0.7);
+          }
         }
+        break;
       }
-      break;
-    }
-    case 'Off-Beat Comp': {
-      const beatSec = Math.max(0.12, params.beatDurationSec);
-      const totalBeats = Math.max(1, Math.min(12, Math.round(params.durationSec / beatSec)));
-      for (let i = 0; i < totalBeats; i++) {
-        const offTime = params.time + (i + 0.5) * beatSec;
-        if (offTime + 0.04 < params.time + params.durationSec) {
-          const hitDur = Math.max(0.07, beatSec * 0.36);
-          synthPoly.triggerAttackRelease(activeNotes, hitDur, offTime, 0.74);
+      case 'Off-Beat Comp': {
+        const totalBeats = Math.max(1, Math.min(12, Math.round(safeDur / safeBeat)));
+        for (let i = 0; i < totalBeats; i++) {
+          const offTime = params.time + (i + 0.5) * safeBeat;
+          if (offTime + 0.04 < params.time + safeDur) {
+            const hitDur = Math.max(0.07, safeBeat * 0.36);
+            synthPoly.triggerAttackRelease(activeNotes, hitDur, offTime, 0.74);
+          }
         }
+        break;
       }
-      break;
+      case 'Bass Root Focus': {
+        const anchorNotes = bassNotes.length ? bassNotes : activeNotes;
+        synthPoly.triggerAttackRelease(anchorNotes, gateDur, params.time, 0.86);
+        break;
+      }
+      case 'Full Chord':
+      default: {
+        synthPoly.triggerAttackRelease(activeNotes, gateDur, params.time, 0.84);
+        break;
+      }
     }
-    case 'Bass Root Focus': {
-      const anchorNotes = bassNotes.length ? bassNotes : activeNotes;
-      synthPoly.triggerAttackRelease(anchorNotes, gateDur, params.time, 0.86);
-      break;
-    }
-    case 'Full Chord':
-    default: {
-      synthPoly.triggerAttackRelease(activeNotes, gateDur, params.time, 0.84);
-      break;
-    }
+  } catch {
+    // Ignore transient Tone scheduling errors if context/voice disposed
   }
 }
 
@@ -1395,27 +1421,34 @@ function scheduleSectionArpPattern(
 ): number {
   const { arpNotes, bassArpNotes } = buildChordNotes(params.chordStr, params.semitones);
   const pool = params.tone === 'Driving Bass Arp' ? bassArpNotes : arpNotes;
-  if (!pool.length) return params.stepOffset ?? 0;
+  if (!pool.length || !Number.isFinite(params.time)) return params.stepOffset ?? 0;
 
   const seq = buildArpStepSequence(pool, params.pattern);
   if (!seq.length) return params.stepOffset ?? 0;
 
-  const stepSec = getArpStepSeconds(params.beatDurationSec, params.subdivision);
-  const totalSteps = Math.max(1, Math.round(params.durationSec / stepSec));
+  const safeDur = Math.max(0.08, Number.isFinite(params.durationSec) ? params.durationSec : 0.5);
+  const safeBeat = Math.max(0.12, Number.isFinite(params.beatDurationSec) ? params.beatDurationSec : 0.5);
+  const stepSec = getArpStepSeconds(safeBeat, params.subdivision);
+  const totalSteps = Math.max(1, Math.round(safeDur / stepSec));
   const offset = params.stepOffset ?? 0;
   const noteDur = Math.max(0.08, Math.min(stepSec * 0.88, 0.45));
 
-  for (let i = 0; i < totalSteps; i++) {
-    const hitTime = params.time + i * stepSec;
-    if (hitTime >= params.time + params.durationSec - 0.015) break;
+  try {
+    for (let i = 0; i < totalSteps; i++) {
+      const hitTime = params.time + i * stepSec;
+      if (hitTime >= params.time + safeDur - 0.015) break;
 
-    const note =
-      params.pattern === 'random'
-        ? pool[Math.floor(Math.random() * pool.length)]
-        : seq[(offset + i) % seq.length];
+      const note =
+        params.pattern === 'random'
+          ? pool[Math.floor(Math.random() * pool.length)]
+          : seq[(offset + i) % seq.length];
+      if (!note) continue;
 
-    const vel = i === 0 ? 0.88 : i % 2 === 0 ? 0.8 : 0.72;
-    arpPoly.triggerAttackRelease(note, noteDur, hitTime, vel);
+      const vel = i === 0 ? 0.88 : i % 2 === 0 ? 0.8 : 0.72;
+      arpPoly.triggerAttackRelease(note, noteDur, hitTime, vel);
+    }
+  } catch {
+    // Ignore transient Tone scheduling errors
   }
 
   return offset + totalSteps;
@@ -1737,71 +1770,76 @@ function createDrumChainForKit(kit: DrumKitId): ToneDrumChain {
   };
 
   const trigger = (piece: DrumPiece, time: number, velocity = 0.85) => {
+    if (!Number.isFinite(time)) return;
     const vel = Math.max(0.1, Math.min(1.0, velocity));
-    switch (piece) {
-      case 'kick':
-        kickPoly.triggerAttackRelease(profile.kickNote, '16n', time, Math.min(1, vel * 1.05));
-        break;
-      case 'snare':
-        percPoly.triggerAttackRelease(profile.snareToneNote, '32n', time, vel * 0.72);
-        playNoise(buffers.snare, snareFilter, time, vel * 0.95);
-        break;
-      case 'rim':
-        percPoly.triggerAttackRelease('C4', '64n', time, vel * 0.65);
-        playNoise(buffers.rim, snareFilter, time, vel * 0.78);
-        break;
-      case 'clap':
-        playNoise(buffers.clap, snareFilter, time, vel * 0.98);
-        break;
-      case 'hatClosed':
-        playNoise(buffers.hatClosed, hatFilter, time, vel * 0.75);
-        break;
-      case 'hatOpen':
-        playNoise(buffers.hatOpen, hatFilter, time, vel * 0.8);
-        break;
-      case 'crash':
-        playNoise(buffers.crash, hatFilter, time, vel * 0.85);
-        break;
-      case 'ride':
-        playNoise(buffers.ride, hatFilter, time, vel * 0.72);
-        break;
-      case 'tomHigh':
-        percPoly.triggerAttackRelease('D3', '16n', time, vel * 0.9);
-        break;
-      case 'tomMid':
-        percPoly.triggerAttackRelease('A2', '16n', time, vel * 0.92);
-        break;
-      case 'tomLow':
-        percPoly.triggerAttackRelease('F2', '16n', time, vel * 0.96);
-        break;
-      case 'congaHigh':
-        percPoly.triggerAttackRelease('D3', '16n', time, vel * 0.9);
-        playNoise(buffers.rim, snareFilter, time, vel * 0.35);
-        break;
-      case 'congaLow':
-        percPoly.triggerAttackRelease('G2', '16n', time, vel * 0.94);
-        break;
-      case 'bongoHigh':
-        percPoly.triggerAttackRelease('A3', '32n', time, vel * 0.88);
-        playNoise(buffers.rim, snareFilter, time, vel * 0.38);
-        break;
-      case 'bongoLow':
-        percPoly.triggerAttackRelease('E3', '32n', time, vel * 0.9);
-        break;
-      case 'timbale':
-        percPoly.triggerAttackRelease('E4', '32n', time, vel * 0.9);
-        playNoise(buffers.rim, hatFilter, time, vel * 0.48);
-        break;
-      case 'shaker':
-        playNoise(buffers.shaker, shakerFilter, time, vel * 0.82);
-        break;
-      case 'bayan':
-        kickPoly.triggerAttackRelease('E1', '16n', time, vel * 0.95);
-        break;
-      case 'dayan':
-        percPoly.triggerAttackRelease('D4', '32n', time, vel * 0.92);
-        playNoise(buffers.rim, snareFilter, time, vel * 0.28);
-        break;
+    try {
+      switch (piece) {
+        case 'kick':
+          kickPoly.triggerAttackRelease(profile.kickNote, '16n', time, Math.min(1, vel * 1.05));
+          break;
+        case 'snare':
+          percPoly.triggerAttackRelease(profile.snareToneNote, '32n', time, vel * 0.72);
+          playNoise(buffers.snare, snareFilter, time, vel * 0.95);
+          break;
+        case 'rim':
+          percPoly.triggerAttackRelease('C4', '64n', time, vel * 0.65);
+          playNoise(buffers.rim, snareFilter, time, vel * 0.78);
+          break;
+        case 'clap':
+          playNoise(buffers.clap, snareFilter, time, vel * 0.98);
+          break;
+        case 'hatClosed':
+          playNoise(buffers.hatClosed, hatFilter, time, vel * 0.75);
+          break;
+        case 'hatOpen':
+          playNoise(buffers.hatOpen, hatFilter, time, vel * 0.8);
+          break;
+        case 'crash':
+          playNoise(buffers.crash, hatFilter, time, vel * 0.85);
+          break;
+        case 'ride':
+          playNoise(buffers.ride, hatFilter, time, vel * 0.72);
+          break;
+        case 'tomHigh':
+          percPoly.triggerAttackRelease('D3', '16n', time, vel * 0.9);
+          break;
+        case 'tomMid':
+          percPoly.triggerAttackRelease('A2', '16n', time, vel * 0.92);
+          break;
+        case 'tomLow':
+          percPoly.triggerAttackRelease('F2', '16n', time, vel * 0.96);
+          break;
+        case 'congaHigh':
+          percPoly.triggerAttackRelease('D3', '16n', time, vel * 0.9);
+          playNoise(buffers.rim, snareFilter, time, vel * 0.35);
+          break;
+        case 'congaLow':
+          percPoly.triggerAttackRelease('G2', '16n', time, vel * 0.94);
+          break;
+        case 'bongoHigh':
+          percPoly.triggerAttackRelease('A3', '32n', time, vel * 0.88);
+          playNoise(buffers.rim, snareFilter, time, vel * 0.38);
+          break;
+        case 'bongoLow':
+          percPoly.triggerAttackRelease('E3', '32n', time, vel * 0.9);
+          break;
+        case 'timbale':
+          percPoly.triggerAttackRelease('E4', '32n', time, vel * 0.9);
+          playNoise(buffers.rim, hatFilter, time, vel * 0.48);
+          break;
+        case 'shaker':
+          playNoise(buffers.shaker, shakerFilter, time, vel * 0.82);
+          break;
+        case 'bayan':
+          kickPoly.triggerAttackRelease('E1', '16n', time, vel * 0.95);
+          break;
+        case 'dayan':
+          percPoly.triggerAttackRelease('D4', '32n', time, vel * 0.92);
+          playNoise(buffers.rim, snareFilter, time, vel * 0.28);
+          break;
+      }
+    } catch {
+      // Ignore transient drum scheduling errors
     }
   };
 
@@ -2304,9 +2342,12 @@ export class ToneSynthBackingEngine {
   // Most recent preceding non-empty chord for independent per-bus Fill Empty Bars resolution
   private lastNonEmptyChord: { chordStr: string; semitones: number } | null = null;
 
-  // Preview lifecycle guard
+  // Preview & live session lifecycle guards
   private activePreviewCleanup: (() => void) | null = null;
   private activePreviewTimer: number | null = null;
+  private previewRequestId = 0;
+  private liveSessionId = 0;
+  private chordScheduleQueue: Promise<void> = Promise.resolve();
 
   private handleVisibilityChange = (): void => {
     if (!this.isPlayingLive || !this.boundRawCtx) return;
@@ -2337,6 +2378,60 @@ export class ToneSynthBackingEngine {
       Tone.setContext(rawCtx, false);
       this.boundRawCtx = rawCtx;
     }
+  }
+
+  private async ensureAudioContextRunning(
+    explicitRawCtx?: AudioContext | null
+  ): Promise<AudioContext | null> {
+    let initialRawCtx: AudioContext | null = explicitRawCtx || this.boundRawCtx || null;
+    if (!initialRawCtx) {
+      try {
+        initialRawCtx = (Tone.getContext()?.rawContext as AudioContext | undefined) ?? null;
+      } catch {
+        initialRawCtx = null;
+      }
+    }
+
+    if (initialRawCtx && typeof initialRawCtx.resume === 'function') {
+      try {
+        await initialRawCtx.resume();
+      } catch {
+        // Ignore outside gesture errors
+      }
+    }
+
+    try {
+      const toneCtx = Tone.getContext();
+      if (toneCtx && typeof toneCtx.resume === 'function') {
+        await toneCtx.resume();
+      }
+      await Tone.start();
+    } catch {
+      // Ignore outside gesture errors
+    }
+
+    let finalRawCtx: AudioContext | null = explicitRawCtx || this.boundRawCtx || null;
+    if (!finalRawCtx) {
+      try {
+        finalRawCtx = (Tone.getContext()?.rawContext as AudioContext | undefined) ?? null;
+      } catch {
+        finalRawCtx = null;
+      }
+    }
+
+    if (
+      finalRawCtx &&
+      typeof finalRawCtx.resume === 'function' &&
+      (finalRawCtx.state as string) !== 'running'
+    ) {
+      try {
+        await finalRawCtx.resume();
+      } catch {
+        // Ignore outside gesture errors
+      }
+    }
+
+    return finalRawCtx;
   }
 
   private getOrCreateSynthLayerChain(
@@ -2450,6 +2545,7 @@ export class ToneSynthBackingEngine {
   }
 
   private stopActivePreview(): void {
+    this.previewRequestId += 1;
     if (this.activePreviewTimer !== null) {
       window.clearTimeout(this.activePreviewTimer);
       this.activePreviewTimer = null;
@@ -2650,11 +2746,12 @@ export class ToneSynthBackingEngine {
     }
   }
 
-  public onPlaybackStart(
+  public async onPlaybackStart(
     rawCtx: AudioContext,
     initialSeedChord?: { chordStr: string; semitones: number } | null
-  ): void {
+  ): Promise<void> {
     this.stopActivePreview();
+    const sessionId = ++this.liveSessionId;
     this.isPlayingLive = true;
     this.activeSynthSectionId = null;
     this.activePadSectionId = null;
@@ -2669,6 +2766,10 @@ export class ToneSynthBackingEngine {
     }
 
     this.ensureToneContext(rawCtx);
+    await this.ensureAudioContextRunning(rawCtx);
+    if (!this.isPlayingLive || !this.settings.masterEnabled || sessionId !== this.liveSessionId) {
+      return;
+    }
     this.buildNodes();
   }
 
@@ -2691,13 +2792,56 @@ export class ToneSynthBackingEngine {
     sectionSynth?: SectionSynthConfig;
     sectionArp?: SectionArpConfig;
     sectionDrums?: SectionDrumsConfig;
-  }): void {
+  }): Promise<void> {
     if (!this.settings.masterEnabled || !this.isPlayingLive) {
+      return Promise.resolve();
+    }
+
+    const sessionId = this.liveSessionId;
+    const task = this.chordScheduleQueue.then(() =>
+      this.executeScheduleChord(params, sessionId)
+    );
+    this.chordScheduleQueue = task.catch(() => {});
+    return task;
+  }
+
+  private async executeScheduleChord(
+    params: {
+      rawCtx: AudioContext;
+      time: number;
+      chordStr: string;
+      semitones: number;
+      durationSec: number;
+      barDurationSec: number;
+      beatDurationSec: number;
+      beatsPerBar: number;
+      effectiveMeter: BarMeter;
+      effectiveBpm: number;
+      isBarStart: boolean;
+      sectionId: string;
+      sectionBarNumber: number;
+      sectionTotalBars: number;
+      sectionMultiPad?: SectionMultiPadConfig;
+      sectionSynth?: SectionSynthConfig;
+      sectionArp?: SectionArpConfig;
+      sectionDrums?: SectionDrumsConfig;
+    },
+    sessionId: number
+  ): Promise<void> {
+    if (!this.settings.masterEnabled || !this.isPlayingLive || sessionId !== this.liveSessionId) {
       return;
     }
 
     this.ensureToneContext(params.rawCtx);
+    const activeRawCtx = await this.ensureAudioContextRunning(params.rawCtx);
+    if (!this.settings.masterEnabled || !this.isPlayingLive || sessionId !== this.liveSessionId) {
+      return;
+    }
     this.buildNodes();
+
+    const safeTime = activeRawCtx
+      ? Math.max(params.time, activeRawCtx.currentTime + 0.006)
+      : params.time;
 
     const isEmptyBar = isEmptyChordToken(params.chordStr);
     if (!isEmptyBar) {
@@ -2719,7 +2863,7 @@ export class ToneSynthBackingEngine {
 
     // 1. Multi-Layer Per-Section Synth (Blue Dot)
     if (this.activeSynthSectionId !== null && this.activeSynthSectionId !== params.sectionId) {
-      this.releaseAllSynthVoices(params.time);
+      this.releaseAllSynthVoices(safeTime);
     }
     this.activeSynthSectionId = params.sectionId;
 
@@ -2741,7 +2885,7 @@ export class ToneSynthBackingEngine {
         scheduleSectionSynthPattern(chain.poly, {
           chordStr: synthChord.chordStr,
           semitones: synthChord.semitones,
-          time: params.time,
+          time: safeTime,
           durationSec: params.durationSec,
           beatDurationSec: params.beatDurationSec,
           pattern: layer.pattern,
@@ -2750,12 +2894,12 @@ export class ToneSynthBackingEngine {
       });
     }
     if (!anySynthPlayed) {
-      this.releaseAllSynthVoices(params.time);
+      this.releaseAllSynthVoices(safeTime);
     }
 
     // 2. Multi-Layer Per-Section Multi-Pad (Green Dot)
     if (this.activePadSectionId !== null && this.activePadSectionId !== params.sectionId) {
-      this.releaseAllPadVoices(params.time);
+      this.releaseAllPadVoices(safeTime);
     }
     this.activePadSectionId = params.sectionId;
 
@@ -2777,7 +2921,7 @@ export class ToneSynthBackingEngine {
         scheduleSectionPadPattern(chain.poly, {
           chordStr: padChord.chordStr,
           semitones: padChord.semitones,
-          time: params.time,
+          time: safeTime,
           durationSec: params.durationSec,
           beatDurationSec: params.beatDurationSec,
           pattern: layer.pattern,
@@ -2785,12 +2929,12 @@ export class ToneSynthBackingEngine {
       });
     }
     if (!anyPadPlayed) {
-      this.releaseAllPadVoices(params.time);
+      this.releaseAllPadVoices(safeTime);
     }
 
     // 3. Multi-Layer Per-Section Arpeggiator (Orange Dot)
     if (this.activeArpSectionId !== null && this.activeArpSectionId !== params.sectionId) {
-      this.releaseAllArpVoices(params.time);
+      this.releaseAllArpVoices(safeTime);
       this.arpStepCursors.clear();
     }
     this.activeArpSectionId = params.sectionId;
@@ -2817,7 +2961,7 @@ export class ToneSynthBackingEngine {
         const nextCursor = scheduleSectionArpPattern(chain.poly, {
           chordStr: arpChord.chordStr,
           semitones: arpChord.semitones,
-          time: params.time,
+          time: safeTime,
           durationSec: params.durationSec,
           beatDurationSec: params.beatDurationSec,
           pattern: layer.pattern || DEFAULT_SECTION_ARP.pattern,
@@ -2829,7 +2973,7 @@ export class ToneSynthBackingEngine {
       });
     }
     if (!anyArpPlayed) {
-      this.releaseAllArpVoices(params.time);
+      this.releaseAllArpVoices(safeTime);
     }
 
     // 4. Per-Section Drums & Rhythm (Red/Coral Dot) - Bar-Level, Never auto-filled on empty chord setting
@@ -2854,7 +2998,7 @@ export class ToneSynthBackingEngine {
             layer.volumeDb ?? 0
           );
           scheduleSectionDrumPattern(chain, {
-            time: params.time,
+            time: safeTime,
             barDurationSec: params.barDurationSec,
             beatsPerBar: params.beatsPerBar,
             effectiveMeter: params.effectiveMeter,
@@ -2883,18 +3027,17 @@ export class ToneSynthBackingEngine {
     bpm: number;
   }): Promise<void> {
     this.stopActivePreview();
+    const reqId = this.previewRequestId;
 
-    const toneCtx = Tone.getContext();
-    try {
-      if (toneCtx.state !== 'running') {
-        await toneCtx.resume();
-      }
-      await Tone.start();
-    } catch {
-      // Ignore outside gesture errors
-    }
+    const rawCtx = await this.ensureAudioContextRunning(this.boundRawCtx);
+    if (reqId !== this.previewRequestId) return;
 
-    const now = Math.max(Tone.now(), toneCtx.currentTime + toneCtx.lookAhead) + 0.03;
+    const activeToneCtx = Tone.getContext();
+    const now = Math.max(
+      Tone.now(),
+      rawCtx ? rawCtx.currentTime + 0.04 : 0,
+      activeToneCtx.currentTime + activeToneCtx.lookAhead + 0.03
+    );
     const safeChord = options.chordStr && options.chordStr !== '-' ? options.chordStr : 'C';
     const beatSec = 60 / Math.max(40, Math.min(240, options.bpm || 92));
     const layerGain = new Tone.Gain(Tone.dbToGain(options.volumeDb ?? 0));
@@ -3057,7 +3200,7 @@ export class ToneSynthBackingEngine {
     });
   }
 
-  public scheduleBeatFx(ev: BeatScheduleEvent): void {
+  public async scheduleBeatFx(ev: BeatScheduleEvent): Promise<void> {
     const fxBus = this.settings.fx || DEFAULT_SYNTH_BACKING_SETTINGS.fx;
     if (!this.settings.masterEnabled || !this.isPlayingLive || !fxBus.enabled || fxBus.muted) {
       return;
@@ -3067,9 +3210,18 @@ export class ToneSynthBackingEngine {
     const fxList = getNormalizedFxLayers(ev.sectionFx);
     if (fxList.length === 0) return;
 
+    const sessionId = this.liveSessionId;
     this.ensureToneContext(ev.rawCtx);
+    const activeRawCtx = await this.ensureAudioContextRunning(ev.rawCtx);
+    if (!this.settings.masterEnabled || !this.isPlayingLive || sessionId !== this.liveSessionId) {
+      return;
+    }
     this.buildNodes();
     if (!this.fxBusGain) return;
+
+    const safeTime = activeRawCtx
+      ? Math.max(ev.time, activeRawCtx.currentTime + 0.006)
+      : ev.time;
 
     for (const fx of fxList) {
       if (!fx.enabled) continue;
@@ -3082,7 +3234,7 @@ export class ToneSynthBackingEngine {
         ctx: ev.rawCtx,
         destination: this.fxBusGain,
         effectType: fx.effectType,
-        startTime: ev.time,
+        startTime: safeTime,
         durationSec,
         beatDurationSec: ev.beatDurationSec,
         volumeDb: fx.volumeDb,
@@ -3099,19 +3251,10 @@ export class ToneSynthBackingEngine {
     meter?: BarMeter;
   }): Promise<void> {
     this.stopActivePreview();
+    const reqId = this.previewRequestId;
 
-    const toneCtx = Tone.getContext();
-    try {
-      if (toneCtx.state !== 'running') {
-        await toneCtx.resume();
-      }
-      await Tone.start();
-    } catch {
-      // Ignore outside gesture errors
-    }
-
-    const rawCtx = toneCtx.rawContext as AudioContext;
-    if (!rawCtx) return;
+    const rawCtx = await this.ensureAudioContextRunning(this.boundRawCtx);
+    if (reqId !== this.previewRequestId || !rawCtx) return;
 
     const fxBus = this.settings.fx || DEFAULT_SYNTH_BACKING_SETTINGS.fx;
     const busGain = rawCtx.createGain();
@@ -3158,6 +3301,7 @@ export class ToneSynthBackingEngine {
   }
 
   public onPlaybackStop(): void {
+    this.liveSessionId += 1;
     this.isPlayingLive = false;
     this.activeSynthSectionId = null;
     this.activePadSectionId = null;
@@ -3229,6 +3373,7 @@ export async function exportProjectAudio(options: {
   const tracks: WavExportTrackSelection = options.trackSelection ?? DEFAULT_WAV_TRACK_SELECTION;
 
   const sampleRate = 44100;
+  const safeSongBpm = Number.isFinite(Number(song?.bpm)) && Number(song?.bpm) > 0 ? Number(song?.bpm) : 92;
   const timeline = buildSongTimeline(song, {}, null);
   if (!timeline.length) {
     throw new Error('This song has no bars to export.');
@@ -3241,17 +3386,24 @@ export async function exportProjectAudio(options: {
 
   if (tracks.voiceCues) {
     if (metronomeSettings.countInBar) {
-      const firstBeats = timeline[0].beatsPerBar;
+      const firstBeats = timeline[0]?.beatsPerBar || 4;
       for (let b = 1; b <= firstBeats; b++) {
         neededUrls.add(resolveCountCueUrl(b));
       }
     }
 
     for (const step of timeline) {
+      if (!step?.bar) continue;
       if (step.bar.customCueId) {
         neededCustomIds.add(step.bar.customCueId);
       } else if (step.bar.cue) {
         const url = resolveBundledCueUrl(step.bar.cue);
+        if (url) neededUrls.add(url);
+      }
+      if (step.lastBarRepeatCustomCueId) {
+        neededCustomIds.add(step.lastBarRepeatCustomCueId);
+      } else if (step.lastBarRepeatCue) {
+        const url = resolveBundledCueUrl(step.lastBarRepeatCue);
         if (url) neededUrls.add(url);
       }
 
@@ -3260,7 +3412,7 @@ export async function exportProjectAudio(options: {
           .trim()
           .split(/[\s,]+/)
           .filter(Boolean);
-        for (let b = 1; b <= step.beatsPerBar; b++) {
+        for (let b = 1; b <= (step.beatsPerBar || 4); b++) {
           const token = pattern[(b - 1) % Math.max(1, pattern.length)] || String(b);
           const parsed = parseInt(token, 10);
           if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 7) {
@@ -3331,14 +3483,15 @@ export async function exportProjectAudio(options: {
 
   if (metronomeSettings.countInBar) {
     const first = timeline[0];
-    const countBpm = Math.max(10, Math.min(300, first.effectiveBpm || song.bpm));
+    const countBpm = Math.max(10, Math.min(300, first?.effectiveBpm || safeSongBpm));
     const beatSec = 60 / countBpm;
-    for (let b = 1; b <= first.beatsPerBar; b++) {
+    const firstBeats = first?.beatsPerBar || 4;
+    for (let b = 1; b <= firstBeats; b++) {
       beatEvents.push({
         time: cursorTime,
         beatDurationSec: beatSec,
         beatNum: b,
-        beatsInBar: first.beatsPerBar,
+        beatsInBar: firstBeats,
         isCountIn: true,
         step: first,
       });
@@ -3347,17 +3500,19 @@ export async function exportProjectAudio(options: {
   }
 
   for (const step of timeline) {
-    const bpm = Math.max(10, Math.min(300, step.effectiveBpm || song.bpm));
+    if (!step?.bar) continue;
+    const bpm = Math.max(10, Math.min(300, step.effectiveBpm || safeSongBpm));
     const beatSec = 60 / bpm;
-    const barDur = beatSec * step.beatsPerBar;
-    const totalTranspose = (song.transpose || 0) + step.sectionTranspose;
+    const beatsInBar = step.beatsPerBar || 4;
+    const barDur = beatSec * beatsInBar;
+    const totalTranspose = (song?.transpose || 0) + (step.sectionTranspose || 0);
 
-    for (let b = 1; b <= step.beatsPerBar; b++) {
+    for (let b = 1; b <= beatsInBar; b++) {
       beatEvents.push({
         time: cursorTime,
         beatDurationSec: beatSec,
         beatNum: b,
-        beatsInBar: step.beatsPerBar,
+        beatsInBar,
         isCountIn: false,
         step,
       });
@@ -3367,7 +3522,7 @@ export async function exportProjectAudio(options: {
         for (const fx of fxList) {
           if (!fx.enabled) continue;
           if (fx.startBar !== step.sectionBarNumber) continue;
-          const targetBeat = Math.max(1, Math.min(step.beatsPerBar, fx.startBeat));
+          const targetBeat = Math.max(1, Math.min(beatsInBar, fx.startBeat));
           if (targetBeat !== b) continue;
 
           fxTriggers.push({
@@ -3384,7 +3539,7 @@ export async function exportProjectAudio(options: {
         const beatChord = (step.bar.beatChords[b - 1] || '').trim();
         if (beatChord && beatChord !== '-') {
           let holdBeats = 1;
-          for (let nb = b; nb < step.beatsPerBar; nb++) {
+          for (let nb = b; nb < beatsInBar; nb++) {
             const nextVal = (step.bar.beatChords[nb] || '').trim();
             if (nextVal && nextVal !== '-') break;
             holdBeats += 1;
@@ -3394,7 +3549,7 @@ export async function exportProjectAudio(options: {
             durationSec: beatSec * holdBeats,
             barDurationSec: barDur,
             beatDurationSec: beatSec,
-            beatsPerBar: step.beatsPerBar,
+            beatsPerBar: beatsInBar,
             effectiveMeter: step.effectiveMeter,
             effectiveBpm: bpm,
             isBarStart: b === 1,
@@ -3410,7 +3565,7 @@ export async function exportProjectAudio(options: {
           });
         } else if (b === 1) {
           let emptyBeats = 1;
-          for (let nb = b; nb < step.beatsPerBar; nb++) {
+          for (let nb = b; nb < beatsInBar; nb++) {
             const nextVal = (step.bar.beatChords[nb] || '').trim();
             if (nextVal && nextVal !== '-') break;
             emptyBeats += 1;
@@ -3420,7 +3575,7 @@ export async function exportProjectAudio(options: {
             durationSec: beatSec * emptyBeats,
             barDurationSec: barDur,
             beatDurationSec: beatSec,
-            beatsPerBar: step.beatsPerBar,
+            beatsPerBar: beatsInBar,
             effectiveMeter: step.effectiveMeter,
             effectiveBpm: bpm,
             isBarStart: true,
@@ -3441,11 +3596,11 @@ export async function exportProjectAudio(options: {
           durationSec: barDur,
           barDurationSec: barDur,
           beatDurationSec: beatSec,
-          beatsPerBar: step.beatsPerBar,
+          beatsPerBar: beatsInBar,
           effectiveMeter: step.effectiveMeter,
           effectiveBpm: bpm,
           isBarStart: true,
-          chordStr: step.bar.chord,
+          chordStr: step.bar.chord ?? '-',
           semitones: totalTranspose,
           sectionId: step.sectionId,
           sectionBarNumber: step.sectionBarNumber,
@@ -3534,13 +3689,23 @@ export async function exportProjectAudio(options: {
             }
 
             const allowLastBarVoice = shouldTriggerBarVoiceCueAndCount(ev.step);
+            const allowRepeatCue = shouldTriggerRepeatVoiceCue(ev.step);
 
-            if (allowLastBarVoice && ev.beatNum === 1) {
-              if (ev.step.bar.customCueId) {
-                scheduleRawVoiceBuffer(customBuffers.get(ev.step.bar.customCueId), ev.time);
-              } else if (ev.step.bar.cue) {
-                const url = resolveBundledCueUrl(ev.step.bar.cue);
-                if (url) scheduleRawVoiceBuffer(urlBuffers.get(url), ev.time);
+            if (ev.beatNum === 1) {
+              if (allowRepeatCue) {
+                if (ev.step.lastBarRepeatCustomCueId) {
+                  scheduleRawVoiceBuffer(customBuffers.get(ev.step.lastBarRepeatCustomCueId), ev.time);
+                } else if (ev.step.lastBarRepeatCue) {
+                  const url = resolveBundledCueUrl(ev.step.lastBarRepeatCue);
+                  if (url) scheduleRawVoiceBuffer(urlBuffers.get(url), ev.time);
+                }
+              } else if (allowLastBarVoice) {
+                if (ev.step.bar.customCueId) {
+                  scheduleRawVoiceBuffer(customBuffers.get(ev.step.bar.customCueId), ev.time);
+                } else if (ev.step.bar.cue) {
+                  const url = resolveBundledCueUrl(ev.step.bar.cue);
+                  if (url) scheduleRawVoiceBuffer(urlBuffers.get(url), ev.time);
+                }
               }
             }
 

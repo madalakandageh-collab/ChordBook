@@ -53,8 +53,8 @@ export const ExportAudioModal: React.FC<ExportAudioModalProps> = ({
   );
 
   const playableSections = useMemo(
-    () => song.sections.filter((sec) => !sec.isReference),
-    [song.sections]
+    () => (Array.isArray(song?.sections) ? song.sections : []).filter((sec) => sec && !sec.isReference),
+    [song?.sections]
   );
 
   const sectionsWithDrumsCount = useMemo(
@@ -78,8 +78,8 @@ export const ExportAudioModal: React.FC<ExportAudioModalProps> = ({
   );
 
   const previewFilename = useMemo(
-    () => buildExportAudioFilename(song.title, song.key, song.transpose || 0, format),
-    [song.title, song.key, song.transpose, format]
+    () => buildExportAudioFilename(song?.title || 'Untitled Song', song?.key || 'C', song?.transpose || 0, format),
+    [song?.title, song?.key, song?.transpose, format]
   );
 
   const selectedTrackCount = Object.values(trackSelection).filter(Boolean).length;
@@ -216,7 +216,7 @@ export const ExportAudioModal: React.FC<ExportAudioModalProps> = ({
               Export Audio Track
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums truncate">
-              {song.title} · {totalBars} bars · ~{formatDuration(estimatedSec)}
+              {song?.title || 'Untitled Song'} · {totalBars} bars · ~{formatDuration(estimatedSec)}
             </p>
           </div>
           <button

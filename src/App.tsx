@@ -40,11 +40,8 @@ import { useRoomSync } from './hooks/useRoomSync';
 import { useWakeLock } from './hooks/useWakeLock';
 import {
   FREE_SONG_LIMIT,
-  initializeAdMob,
   initializeBillingStore,
   loadIsProFromStorage,
-  maybeShowInterstitialAd,
-  prepareInterstitialAd,
   saveIsProToStorage,
 } from './utils/capacitorBridge';
 import type {
@@ -94,6 +91,32 @@ const STORAGE_KEYS = {
   activeSongId: 'chordbook_active_song_id_v1',
 };
 
+const LIBRARY_SEED_VERSION_KEY = 'chordbook_library_seed_version';
+const CURRENT_LIBRARY_SEED_VERSION = 'happy_birthday_4_4_v3';
+
+function syncInitialLibraryStorage(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const seededVersion = localStorage.getItem(LIBRARY_SEED_VERSION_KEY);
+    if (seededVersion !== CURRENT_LIBRARY_SEED_VERSION) {
+      localStorage.removeItem(STORAGE_KEYS.songs);
+      localStorage.removeItem(STORAGE_KEYS.setlists);
+      localStorage.removeItem(STORAGE_KEYS.activeSongId);
+      localStorage.setItem(STORAGE_KEYS.songs, JSON.stringify(INITIAL_SONGS));
+      localStorage.setItem(STORAGE_KEYS.setlists, JSON.stringify(INITIAL_SETLISTS));
+      localStorage.setItem(
+        STORAGE_KEYS.activeSongId,
+        JSON.stringify(INITIAL_SONGS[0]?.id ?? '')
+      );
+      localStorage.setItem(LIBRARY_SEED_VERSION_KEY, CURRENT_LIBRARY_SEED_VERSION);
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 const DEFAULT_SETTINGS: MetronomeSettings = {
   clickVolume: 70,
   clickBalance: 'Center',
@@ -121,18 +144,27 @@ export default function App() {
   const urlRoom = urlParams.get('room');
   const isDedicatedMemberUrl = urlMode === 'member';
 
+  const didResetLibrary = useMemo(() => {
+    if (isDedicatedMemberUrl) return false;
+    return syncInitialLibraryStorage();
+  }, [isDedicatedMemberUrl]);
+
   const [songs, setSongs] = useState<Song[]>(() =>
-    normalizeSongsList(
-      loadFromStorage<unknown>(STORAGE_KEYS.songs, INITIAL_SONGS),
-      INITIAL_SONGS
-    )
+    didResetLibrary
+      ? normalizeSongsList(INITIAL_SONGS, INITIAL_SONGS)
+      : normalizeSongsList(
+          loadFromStorage<unknown>(STORAGE_KEYS.songs, INITIAL_SONGS),
+          INITIAL_SONGS
+        )
   );
   const songsRef = useRef<Song[]>(songs);
   songsRef.current = songs;
 
-  const [setlists, setSetlists] = useState<Setlist[]>(() =>
-    loadFromStorage<Setlist[]>(STORAGE_KEYS.setlists, INITIAL_SETLISTS)
-  );
+  const [setlists, setSetlists] = useState<Setlist[]>(() => {
+    if (didResetLibrary) return INITIAL_SETLISTS;
+    const loaded = loadFromStorage<unknown>(STORAGE_KEYS.setlists, INITIAL_SETLISTS);
+    return Array.isArray(loaded) ? (loaded as Setlist[]) : INITIAL_SETLISTS;
+  });
   const [settings, setSettings] = useState<MetronomeSettings>(() =>
     loadFromStorage<MetronomeSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS)
   );
@@ -143,7 +175,9 @@ export default function App() {
     (urlRoom || loadFromStorage<string>(STORAGE_KEYS.roomId, '4829')).toUpperCase()
   );
   const [activeSongId, setActiveSongId] = useState<string>(() =>
-    loadFromStorage<string>(STORAGE_KEYS.activeSongId, INITIAL_SONGS[0]?.id ?? '')
+    didResetLibrary
+      ? (INITIAL_SONGS[0]?.id ?? '')
+      : loadFromStorage<string>(STORAGE_KEYS.activeSongId, INITIAL_SONGS[0]?.id ?? '')
   );
   const [isPro, setIsPro] = useState<boolean>(() => loadIsProFromStorage());
   const [showProModal, setShowProModal] = useState(false);
@@ -155,7 +189,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void initializeAdMob();
+    saveIsProToStorage(true);
     void initializeBillingStore(() => {
       setIsPro(true);
       saveIsProToStorage(true);
@@ -309,7 +343,7 @@ export default function App() {
       sectionTransposes,
       isPlaying,
       activeBarIndex: activeStepIndex,
-      activeSectionId: currentStep?.sectionId || activeSong.sections[0]?.id || null,
+      activeSectionId: currentStep?.sectionId || activeSong.sections?.[0]?.id || null,
       speed,
       tempoOverride: null,
       playStartedAtServerTime,
@@ -362,13 +396,13 @@ export default function App() {
         setPlayStartedAtServerTime(null);
       },
       onPlaybackStart: (rawCtx, seedChord) => {
-        synthEngineRef.current?.onPlaybackStart(rawCtx, seedChord);
+        return synthEngineRef.current?.onPlaybackStart(rawCtx, seedChord);
       },
       onChordSchedule: (ev) => {
-        synthEngineRef.current?.scheduleChord(ev);
+        void synthEngineRef.current?.scheduleChord(ev);
       },
       onBeatSchedule: (ev) => {
-        synthEngineRef.current?.scheduleBeatFx(ev);
+        void synthEngineRef.current?.scheduleBeatFx(ev);
       },
     });
   }
@@ -407,7 +441,7 @@ export default function App() {
       setPlayStartBarIndex(safeStart);
       setPlayStartedAtServerTime(Date.now() + clockOffsetMs);
       setIsPlaying(true);
-      audioEngineRef.current?.start({
+      void audioEngineRef.current?.start({
         timeline,
         startIndex: safeStart,
         speedPercent: speed,
@@ -496,11 +530,8 @@ export default function App() {
       setSectionTransposes({});
       setHasUnsavedChanges(false);
       setScreen(targetScreen);
-      if (!isPro) {
-        void maybeShowInterstitialAd('open_song');
-      }
     },
-    [stopPlayback, isPro]
+    [stopPlayback]
   );
 
   const handleSaveSong = useCallback(() => {
@@ -565,7 +596,7 @@ export default function App() {
       if (!target) return false;
       const seenIds = new Set<string>();
       const setlistSongs: Song[] = [];
-      for (const id of target.songIds || []) {
+      for (const id of target.songIds ?? []) {
         if (seenIds.has(id)) continue;
         const found = songs.find((s) => s.id === id);
         if (found) {
@@ -574,7 +605,7 @@ export default function App() {
         }
       }
       const slug =
-        target.name
+        (target.name || 'setlist')
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-|-$/g, '') || 'setlist';
@@ -769,10 +800,10 @@ export default function App() {
   // Locate editing bar for BarEditorModal
   const editingSection =
     activeSong && editingBarTarget
-      ? activeSong.sections.find((s) => s.id === editingBarTarget.sectionId)
+      ? (activeSong.sections ?? []).find((s) => s.id === editingBarTarget.sectionId)
       : null;
   const editingBar = editingSection
-    ? editingSection.bars.find((b) => b.id === editingBarTarget?.barId)
+    ? (editingSection.bars ?? []).find((b) => b.id === editingBarTarget?.barId)
     : null;
   const editingBarNumber =
     activeSong && editingBarTarget && editingBar
@@ -842,9 +873,6 @@ export default function App() {
             setSongs((prev) => [song, ...prev]);
             setActiveSongId(song.id);
             setScreen('song-detail');
-            if (!isPro) {
-              void maybeShowInterstitialAd('save_new_song');
-            }
           }}
           onCreateSetlist={(name) => {
             setSetlists((prev) => [
@@ -920,9 +948,9 @@ export default function App() {
             if (isLocked) return;
             updateActiveSong((s) => ({
               ...s,
-              sections: s.sections.map((sec) =>
+              sections: (s.sections ?? []).map((sec) =>
                 sec.id === sectionId
-                  ? { ...sec, bars: [...sec.bars, createEmptyBar('-')] }
+                  ? { ...sec, bars: [...(sec.bars ?? []), createEmptyBar('-')] }
                   : sec
               ),
             }));
@@ -936,7 +964,7 @@ export default function App() {
             updateActiveSong((s) => ({
               ...s,
               sections: [
-                ...s.sections,
+                ...(s.sections ?? []),
                 {
                   id: `sec-${Date.now().toString(36)}`,
                   name,
@@ -954,7 +982,7 @@ export default function App() {
             if (isLocked) return;
             updateActiveSong((s) => ({
               ...s,
-              sections: s.sections.map((sec) =>
+              sections: (s.sections ?? []).map((sec) =>
                 sec.id === sectionId ? { ...sec, name: newName } : sec
               ),
             }));
@@ -963,24 +991,34 @@ export default function App() {
             if (isLocked) return;
             updateActiveSong((s) => ({
               ...s,
-              sections: s.sections.filter((sec) => sec.id !== sectionId),
+              sections: (s.sections ?? []).filter((sec) => sec.id !== sectionId),
             }));
           }}
           onUpdateSectionRepeat={(sectionId, patch) => {
             if (isLocked) return;
+            const normalizedPatch = {
+              ...patch,
+              ...('lastBarRepeatCue' in patch
+                ? { lastBarRepeatCue: patch.lastBarRepeatCue || undefined }
+                : {}),
+              ...('lastBarRepeatCustomCueId' in patch
+                ? { lastBarRepeatCustomCueId: patch.lastBarRepeatCustomCueId || undefined }
+                : {}),
+            };
             updateActiveSong((s) => ({
               ...s,
-              sections: s.sections.map((sec) =>
-                sec.id === sectionId ? { ...sec, ...patch } : sec
+              sections: (s.sections ?? []).map((sec) =>
+                sec.id === sectionId ? { ...sec, ...normalizedPatch } : sec
               ),
             }));
           }}
           onMoveSection={(index, direction) => {
             if (isLocked) return;
             updateActiveSong((s) => {
+              const list = s.sections ?? [];
               const targetIdx = index + direction;
-              if (targetIdx < 0 || targetIdx >= s.sections.length) return s;
-              const next = [...s.sections];
+              if (targetIdx < 0 || targetIdx >= list.length) return s;
+              const next = [...list];
               const [moved] = next.splice(index, 1);
               next.splice(targetIdx, 0, moved);
               return { ...s, sections: next };
@@ -989,20 +1027,21 @@ export default function App() {
           onDuplicateSection={(sectionId) => {
             if (isLocked) return;
             updateActiveSong((s) => {
-              const idx = s.sections.findIndex((sec) => sec.id === sectionId);
+              const list = s.sections ?? [];
+              const idx = list.findIndex((sec) => sec.id === sectionId);
               if (idx < 0) return s;
-              const src = s.sections[idx];
+              const src = list[idx];
               const uid = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
               const clone = {
                 ...src,
                 id: `sec-${uid}`,
-                bars: src.bars.map((b, bIdx) => ({
+                bars: (src.bars ?? []).map((b, bIdx) => ({
                   ...b,
                   id: `bar-${uid}-${bIdx}`,
-                  beatChords: b.beatChords ? [...b.beatChords] : undefined,
+                  beatChords: Array.isArray(b.beatChords) ? [...b.beatChords] : undefined,
                 })),
               };
-              const next = [...s.sections];
+              const next = [...list];
               next.splice(idx + 1, 0, clone);
               return { ...s, sections: next };
             });
@@ -1010,9 +1049,10 @@ export default function App() {
           onCopyReferenceSection={(sectionId) => {
             if (isLocked) return;
             updateActiveSong((s) => {
-              const idx = s.sections.findIndex((sec) => sec.id === sectionId);
+              const list = s.sections ?? [];
+              const idx = list.findIndex((sec) => sec.id === sectionId);
               if (idx < 0) return s;
-              const src = s.sections[idx];
+              const src = list[idx];
               const uid = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
               const refBlock = {
                 id: `sec-ref-${uid}`,
@@ -1021,14 +1061,14 @@ export default function App() {
                 isReference: true,
                 referenceTargetId: src.referenceTargetId || src.id,
               };
-              const next = [...s.sections];
+              const next = [...list];
               next.splice(idx + 1, 0, refBlock);
               return { ...s, sections: next };
             });
           }}
           onExportSongProject={() => {
             const slug =
-              activeSong.title
+              (activeSong.title || 'chordbook-project')
                 .toLowerCase()
                 .replace(/[^a-z0-9]+/g, '-')
                 .replace(/^-|-$/g, '') || 'chordbook-project';
@@ -1109,7 +1149,7 @@ export default function App() {
             setActiveStepIndex(0);
             if (isPlaying) {
               const nextTimeline = buildSongTimeline(activeSong, sectionTransposes, secId);
-              audioEngineRef.current?.start({
+              void audioEngineRef.current?.start({
                 timeline: nextTimeline,
                 startIndex: 0,
                 speedPercent: speed,
@@ -1224,7 +1264,7 @@ export default function App() {
         />
       )}
 
-      {/* Upgrade to Pro Modal */}
+      {/* Pro Status Modal */}
       {showProModal && (
         <ProUpgradeModal
           isPro={isPro}
@@ -1233,16 +1273,6 @@ export default function App() {
             setIsPro(true);
             saveIsProToStorage(true);
             setShowProModal(false);
-          }}
-          onToggleTestPro={() => {
-            setIsPro((prev) => {
-              const next = !prev;
-              saveIsProToStorage(next);
-              if (!next) {
-                void prepareInterstitialAd();
-              }
-              return next;
-            });
           }}
           onClose={() => setShowProModal(false)}
         />
@@ -1261,25 +1291,40 @@ export default function App() {
           sectionRepeat={Boolean(editingSection.repeat)}
           sectionRepeatCount={editingSection.repeatCount ?? 2}
           sectionLastBarCuePassRule={editingSection.lastBarCuePassRule ?? 'all'}
+          sectionLastBarRepeatCue={editingSection.lastBarRepeatCue ?? ''}
+          sectionLastBarRepeatCustomCueId={editingSection.lastBarRepeatCustomCueId}
           isLastBarInSection={
-            editingSection.bars[editingSection.bars.length - 1]?.id === editingBar.id
+            editingSection.bars?.[editingSection.bars.length - 1]?.id === editingBar.id
           }
-          onUpdateSectionRepeat={(patch: { lastBarCuePassRule?: LastBarCuePassRule }) => {
+          onUpdateSectionRepeat={(patch: {
+            lastBarCuePassRule?: LastBarCuePassRule;
+            lastBarRepeatCue?: string;
+            lastBarRepeatCustomCueId?: string;
+          }) => {
+            const normalizedPatch = {
+              ...patch,
+              ...('lastBarRepeatCue' in patch
+                ? { lastBarRepeatCue: patch.lastBarRepeatCue || undefined }
+                : {}),
+              ...('lastBarRepeatCustomCueId' in patch
+                ? { lastBarRepeatCustomCueId: patch.lastBarRepeatCustomCueId || undefined }
+                : {}),
+            };
             updateActiveSong((s) => ({
               ...s,
-              sections: s.sections.map((sec) =>
-                sec.id === editingBarTarget.sectionId ? { ...sec, ...patch } : sec
+              sections: (s.sections ?? []).map((sec) =>
+                sec.id === editingBarTarget.sectionId ? { ...sec, ...normalizedPatch } : sec
               ),
             }));
           }}
           onUpdateBar={(updatedBar: Bar) => {
             updateActiveSong((s) => ({
               ...s,
-              sections: s.sections.map((sec) =>
+              sections: (s.sections ?? []).map((sec) =>
                 sec.id === editingBarTarget.sectionId
                   ? {
                       ...sec,
-                      bars: sec.bars.map((b) =>
+                      bars: (sec.bars ?? []).map((b) =>
                         b.id === editingBarTarget.barId ? updatedBar : b
                       ),
                     }
@@ -1290,11 +1335,11 @@ export default function App() {
           onRemoveBar={() => {
             updateActiveSong((s) => ({
               ...s,
-              sections: s.sections.map((sec) =>
+              sections: (s.sections ?? []).map((sec) =>
                 sec.id === editingBarTarget.sectionId
                   ? {
                       ...sec,
-                      bars: sec.bars.filter((b) => b.id !== editingBarTarget.barId),
+                      bars: (sec.bars ?? []).filter((b) => b.id !== editingBarTarget.barId),
                     }
                   : sec
               ),
@@ -1319,7 +1364,7 @@ export default function App() {
       {showMetronomeModal && activeSong && (
         <MetronomeModal
           settings={settings}
-          songTempo={activeSong.bpm}
+          songTempo={activeSong.bpm || 92}
           isLocked={isLocked}
           libraryVersion={cueLibraryVersion}
           onUpdateSettings={(next) => setSettings(next)}
@@ -1354,12 +1399,12 @@ export default function App() {
       {sectionLayerModal &&
         activeSong &&
         (() => {
-          const targetSec = activeSong.sections.find(
+          const targetSec = (activeSong.sections ?? []).find(
             (s) => s.id === sectionLayerModal.sectionId && !s.isReference
           );
           if (!targetSec) return null;
           const firstRealChord =
-            targetSec.bars.find((b) => b.chord && b.chord.trim() !== '-')?.chord ||
+            (targetSec.bars ?? []).find((b) => b?.chord && b.chord.trim() !== '-')?.chord ||
             activeSong.key ||
             'C';
           return (
@@ -1367,8 +1412,8 @@ export default function App() {
               key={`${targetSec.id}-${sectionLayerModal.layer}`}
               section={targetSec}
               initialLayer={sectionLayerModal.layer}
-              songBpm={activeSong.bpm}
-              songTimeSignature={activeSong.timeSignature}
+              songBpm={activeSong.bpm || 92}
+              songTimeSignature={activeSong.timeSignature || '4/4'}
               isLocked={isLocked}
               onUpdatePad={(nextPad: SectionMultiPadConfig) => {
                 updateActiveSong((s) => ({

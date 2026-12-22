@@ -1,4 +1,5 @@
 import type { CustomVoiceCue, SerializedVoiceCue } from '../types';
+import { getGlobalAudioContext } from '../audio/globalAudioContext';
 
 export interface BundledVoiceCue {
   label: string;
@@ -182,13 +183,9 @@ function cleanNameFromFilename(filename: string): string {
 
 async function measureAudioDurationMs(arrayBuffer: ArrayBuffer): Promise<number> {
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AudioCtx();
+    const ctx = getGlobalAudioContext();
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
     const ms = Math.round(decoded.duration * 1000);
-    await ctx.close().catch(() => {});
     return Math.max(200, ms);
   } catch {
     return 1000;

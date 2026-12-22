@@ -16,6 +16,7 @@ export const PracticeSelectScreen: React.FC<PracticeSelectScreenProps> = ({
   onBack,
   onSelectSong,
 }) => {
+  const safeSongs = Array.isArray(songs) ? songs : [];
   return (
     <div className="max-w-4xl mx-auto px-4 pt-4 pb-10">
       <button
@@ -40,7 +41,7 @@ export const PracticeSelectScreen: React.FC<PracticeSelectScreenProps> = ({
       </div>
 
       <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-3">
-        {songs.length === 0 ? (
+        {safeSongs.length === 0 ? (
           <div className="md:col-span-2 py-12 px-4 text-center rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
             <p className="text-[var(--text-primary)] font-medium text-sm">
               No songs available to practice yet
@@ -50,8 +51,8 @@ export const PracticeSelectScreen: React.FC<PracticeSelectScreenProps> = ({
             </p>
           </div>
         ) : (
-          songs.map((song) => {
-            const displayKey = transposeKey(song.key, song.transpose || 0);
+          safeSongs.map((song) => {
+            const displayKey = transposeKey(song?.key || 'C', song?.transpose || 0);
             return (
               <button
                 key={song.id}
@@ -65,10 +66,10 @@ export const PracticeSelectScreen: React.FC<PracticeSelectScreenProps> = ({
                   </div>
                   <div className="min-w-0">
                     <h2 className="text-[16px] font-medium text-[var(--text-primary)] truncate">
-                      {song.title}
+                      {song?.title || 'Untitled Song'}
                     </h2>
                     <p className="text-[13px] text-[var(--text-muted)] mt-0.5 tabular-nums">
-                      {song.bpm} bpm · {song.timeSignature}
+                      {song?.bpm || 92} bpm · {song?.timeSignature || '4/4'}
                     </p>
                   </div>
                 </div>
@@ -121,23 +122,31 @@ export const PracticePlayerScreen: React.FC<PracticePlayerScreenProps> = ({
   onSeekToBarIndex,
   onOpenSectionLayer,
 }) => {
-  const safeIndex = Math.max(0, Math.min(activeStepIndex, Math.max(0, timeline.length - 1)));
-  const currentStep = timeline[safeIndex];
-  const displayKey = transposeKey(song.key, song.transpose || 0);
-  const totalBars = timeline.length;
-  const effectiveBpm = Math.round((currentStep?.effectiveBpm || song.bpm) * (speed / 100));
+  const safeTimeline = Array.isArray(timeline) ? timeline : [];
+  const safeSections = Array.isArray(song?.sections) ? song.sections : [];
+  const safeTitle = song?.title || 'Untitled Song';
+  const safeKey = song?.key || 'C';
+  const safeBpm = song?.bpm || 92;
+  const safeTimeSignature = song?.timeSignature || '4/4';
+  const safeTranspose = song?.transpose ?? 0;
 
-  const currentTotalTranspose = (song.transpose || 0) + (currentStep?.sectionTranspose || 0);
-  const currentChordDisplay = currentStep
+  const safeIndex = Math.max(0, Math.min(activeStepIndex, Math.max(0, safeTimeline.length - 1)));
+  const currentStep = safeTimeline[safeIndex];
+  const displayKey = transposeKey(safeKey, safeTranspose);
+  const totalBars = safeTimeline.length;
+  const effectiveBpm = Math.round((currentStep?.effectiveBpm || safeBpm) * (speed / 100));
+
+  const currentTotalTranspose = safeTranspose + (currentStep?.sectionTranspose || 0);
+  const currentChordDisplay = currentStep?.bar
     ? formatBarChordsSummary(currentStep.bar, currentTotalTranspose, displayKey)
     : '—';
 
   // Upcoming 4 bars strip (starting at current bar)
   const upcomingBars = [0, 1, 2, 3].map((offset) => {
     const idx = safeIndex + offset;
-    const step = timeline[idx];
-    if (!step) return null;
-    const tr = (song.transpose || 0) + step.sectionTranspose;
+    const step = safeTimeline[idx];
+    if (!step?.bar) return null;
+    const tr = safeTranspose + (step.sectionTranspose || 0);
     return {
       idx,
       chord: formatBarChordsSummary(step.bar, tr, displayKey),
@@ -180,10 +189,10 @@ export const PracticePlayerScreen: React.FC<PracticePlayerScreenProps> = ({
         {/* Song Title & Current Section */}
         <div className="text-center">
           <p className="text-[11px] font-medium tracking-[0.28em] text-[var(--text-muted)] uppercase">
-            {song.title}
+            {safeTitle}
           </p>
           <h1 className="font-serif-display text-[22px] font-semibold text-[var(--accent-amber-text)] mt-1">
-            {currentStep?.sectionName || song.sections[0]?.name || 'Start'}
+            {currentStep?.sectionName || safeSections[0]?.name || 'Start'}
           </h1>
         </div>
 
@@ -211,7 +220,7 @@ export const PracticePlayerScreen: React.FC<PracticePlayerScreenProps> = ({
               −
             </button>
             <span className="w-5 text-center text-sm font-semibold text-[var(--text-primary)] tabular-nums">
-              {song.transpose > 0 ? `+${song.transpose}` : song.transpose}
+              {safeTranspose > 0 ? `+${safeTranspose}` : safeTranspose}
             </span>
             <button
               type="button"
@@ -229,19 +238,19 @@ export const PracticePlayerScreen: React.FC<PracticePlayerScreenProps> = ({
           <div className="font-serif-display text-[48px] sm:text-[56px] leading-none font-bold text-[var(--text-primary)] max-w-full">
             <ChordDisplay chordText={currentChordDisplay} size="lg" />
           </div>
-          {currentStep?.bar.lyrics && (
+          {currentStep?.bar?.lyrics && (
             <div className="mt-2 font-sinhala text-sm text-[var(--text-primary)]/85">
               {currentStep.bar.lyrics}
             </div>
           )}
-          {currentStep?.bar.cue && (
+          {currentStep?.bar?.cue && (
             <div className="mt-2 text-xs font-medium uppercase tracking-[0.18em] text-[var(--accent-amber-text)]">
               Cue: {currentStep.bar.cue}
             </div>
           )}
           <p className="mt-5 text-[13px] text-[var(--text-muted)] tabular-nums">
             Bar {currentStep?.displayBarNumber || 1} of {totalBars} · {effectiveBpm} bpm ·{' '}
-            {currentStep?.effectiveMeter || song.timeSignature}
+            {currentStep?.effectiveMeter || safeTimeSignature}
           </p>
           {isPlaying && (
             <div className="mt-3 flex items-center gap-1.5">
@@ -326,8 +335,8 @@ export const PracticePlayerScreen: React.FC<PracticePlayerScreenProps> = ({
               <Repeat className="w-3.5 h-3.5" />
               <span>Whole song</span>
             </button>
-            {song.sections
-              .filter((sec) => !sec.isReference)
+            {safeSections
+              .filter((sec) => sec && !sec.isReference)
               .map((sec) => {
                 const active = loopSectionId === sec.id;
                 return (
@@ -344,7 +353,7 @@ export const PracticePlayerScreen: React.FC<PracticePlayerScreenProps> = ({
                       onClick={() => onLoopSectionChange(sec.id)}
                       className="py-1 text-xs font-medium text-left"
                     >
-                      {sec.name}
+                      {sec.name || 'Section'}
                     </button>
                     <SectionLayerDotsCluster
                       section={sec}
@@ -362,8 +371,8 @@ export const PracticePlayerScreen: React.FC<PracticePlayerScreenProps> = ({
           <p className="text-[11px] font-medium tracking-[0.2em] text-[var(--text-muted)] uppercase mb-1">
             SECTION KEYS
           </p>
-          {song.sections
-            .filter((sec) => !sec.isReference)
+          {safeSections
+            .filter((sec) => sec && !sec.isReference)
             .map((sec) => {
               const val = sectionTransposes[sec.id] ?? sec.transpose ?? 0;
               return (

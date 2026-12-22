@@ -16,6 +16,12 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android SDK 36 Platform & Build Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
       - name: Install Dependencies & Build Web
         run: |
           npm install --legacy-peer-deps
@@ -24,9 +30,12 @@ jobs:
         run: |
           npx cap add android || true
           npx cap sync android
-      - name: Add AdMob App ID to AndroidManifest
+      - name: Configure Android SDK Versions (minSdk 24, compileSdk 36, targetSdk 36)
         run: |
-          sed -i 's/<\/application>/    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"\/>\n    <\/application>/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/minSdkVersion = .*/minSdkVersion = 24/' android/variables.gradle
+          sed -i 's/compileSdkVersion = .*/compileSdkVersion = 36/' android/variables.gradle
+          sed -i 's/targetSdkVersion = .*/targetSdkVersion = 36/' android/variables.gradle
+          grep -q 'android.suppressUnsupportedCompileSdk=36' android/gradle.properties || printf '\nandroid.suppressUnsupportedCompileSdk=36\n' >> android/gradle.properties
       - name: Build Debug APK
         run: |
           cd android

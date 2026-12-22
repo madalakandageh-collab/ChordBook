@@ -257,6 +257,8 @@ export interface Section {
   repeat?: boolean;
   repeatCount?: number; // default 2 when repeat is true
   lastBarCuePassRule?: LastBarCuePassRule; // default 'all'
+  lastBarRepeatCue?: string; // English voice cue triggered exclusively on section repeat
+  lastBarRepeatCustomCueId?: string;
   isReference?: boolean;
   referenceTargetId?: string;
   multiPad?: SectionMultiPadConfig;
@@ -352,6 +354,8 @@ export interface TimelineBar {
   sectionTotalPasses?: number;
   isLastBarOfSection?: boolean;
   lastBarCuePassRule?: LastBarCuePassRule;
+  lastBarRepeatCue?: string;
+  lastBarRepeatCustomCueId?: string;
   sectionMultiPad?: SectionMultiPadConfig;
   sectionSynth?: SectionSynthConfig;
   sectionArp?: SectionArpConfig;

@@ -10,7 +10,6 @@ import {
   FileText,
   FolderDown,
   ListOrdered,
-  Loader2,
   Lock,
   MoreVertical,
   Play,
@@ -19,7 +18,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { showExportVideoAd } from '../utils/capacitorBridge';
 import type {
   Bar,
   LastBarCuePassRule,
@@ -50,6 +48,7 @@ import {
   parseMeterBeats,
   transposeKey,
 } from '../utils/chords';
+import { BUNDLED_VOICE_CUES } from '../utils/voiceCues';
 
 interface ChordSheetScreenProps {
   song: Song;
@@ -78,6 +77,8 @@ interface ChordSheetScreenProps {
       repeat?: boolean;
       repeatCount?: number;
       lastBarCuePassRule?: LastBarCuePassRule;
+      lastBarRepeatCue?: string;
+      lastBarRepeatCustomCueId?: string;
     }
   ) => void;
   onMoveSection: (index: number, direction: -1 | 1) => void;
@@ -142,28 +143,25 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   const [newSectionName, setNewSectionName] = useState('');
   const [renamingSection, setRenamingSection] = useState<{ id: string; name: string } | null>(null);
   const [showEditMetaModal, setShowEditMetaModal] = useState(false);
-  const [editTitle, setEditTitle] = useState(song.title);
-  const [editArtist, setEditArtist] = useState(song.artist);
-  const [editKey, setEditKey] = useState(song.key);
+  const safeSections = Array.isArray(song?.sections) ? song.sections : [];
+  const safeLyrics = Array.isArray(song?.lyrics) ? song.lyrics : [];
+  const safeTitle = song?.title || 'Untitled Song';
+  const safeArtist = song?.artist || 'Unknown Artist';
+  const safeKey = song?.key || 'C';
+  const safeBpm = Number.isFinite(song?.bpm) && song.bpm > 0 ? song.bpm : 92;
+  const safeTimeSignature = song?.timeSignature || '4/4';
+  const safeTranspose = Number.isFinite(song?.transpose) ? song.transpose : 0;
+
+  const [editTitle, setEditTitle] = useState(safeTitle);
+  const [editArtist, setEditArtist] = useState(safeArtist);
+  const [editKey, setEditKey] = useState(safeKey);
   const [showLyricsEditor, setShowLyricsEditor] = useState(false);
   const [lyricsDraftText, setLyricsDraftText] = useState('');
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
-  const [isLoadingExportAd, setIsLoadingExportAd] = useState(false);
 
-  const handleExportAudioClick = async () => {
+  const handleExportAudioClick = () => {
     setShowSongMenu(false);
-    if (isPro) {
-      onOpenExportAudio();
-      return;
-    }
-    if (isLoadingExportAd) return;
-    setIsLoadingExportAd(true);
-    try {
-      await showExportVideoAd();
-      onOpenExportAudio();
-    } finally {
-      setIsLoadingExportAd(false);
-    }
+    onOpenExportAudio();
   };
 
   const showToast = (msg: string) => {
@@ -189,9 +187,9 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   }, [isPlaying, activeBarId]);
 
   const totalBars = getSongTotalBars(song);
-  const displayKey = transposeKey(song.key, song.transpose || 0);
+  const displayKey = transposeKey(safeKey, safeTranspose);
   const isSettingsCardOpen = barEditorMode === 'cues';
-  const playableSections = song.sections.filter((s) => !s.isReference);
+  const playableSections = safeSections.filter((s) => s && !s.isReference);
   const allSectionsCollapsed =
     playableSections.length > 0 &&
     playableSections.every((s) => Boolean(collapsedSections[s.id]));
@@ -199,8 +197,8 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   let runningBarNum = 0;
 
   const openLyricsModal = () => {
-    const serialized = song.lyrics
-      .map((sec) => `[${sec.label}]\n${sec.lines.join('\n')}`)
+    const serialized = safeLyrics
+      .map((sec) => `[${sec?.label || 'Section'}]\n${(Array.isArray(sec?.lines) ? sec.lines : []).join('\n')}`)
       .join('\n\n');
     setLyricsDraftText(serialized);
     setShowLyricsEditor(true);
@@ -249,9 +247,9 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
             CHORD SHEET
           </p>
           <h1 className="font-serif-display text-[32px] leading-[1.12] font-bold text-[var(--text-primary)] mt-1 truncate">
-            {song.title}
+            {safeTitle}
           </h1>
-          <p className="text-[15px] text-[var(--text-muted)] mt-1 truncate">{song.artist}</p>
+          <p className="text-[15px] text-[var(--text-muted)] mt-1 truncate">{safeArtist}</p>
         </div>
 
         <div className="flex items-center gap-2 pt-3 shrink-0 relative">
@@ -269,16 +267,11 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
 
           <button
             type="button"
-            disabled={isLoadingExportAd}
             onClick={() => setShowSongMenu((v) => !v)}
             aria-label="Song options"
-            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center transition shadow-xs disabled:opacity-70"
+            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center transition shadow-xs"
           >
-            {isLoadingExportAd ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-amber-text)]" />
-            ) : (
-              <MoreVertical className="w-4 h-4" />
-            )}
+            <MoreVertical className="w-4 h-4" />
           </button>
 
           {showSongMenu && (
@@ -287,23 +280,11 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
               <div className="absolute right-0 top-14 z-40 w-72 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl py-1.5 text-sm">
                 <button
                   type="button"
-                  disabled={isLoadingExportAd}
-                  onClick={() => void handleExportAudioClick()}
-                  className="w-full px-4 py-2.5 text-left hover:bg-[var(--bg-elevated)] text-[var(--accent-amber-text)] font-medium flex items-center justify-between gap-2 disabled:opacity-60"
+                  onClick={handleExportAudioClick}
+                  className="w-full px-4 py-2.5 text-left hover:bg-[var(--bg-elevated)] text-[var(--accent-amber-text)] font-medium flex items-center gap-2"
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    {isLoadingExportAd ? (
-                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-                    ) : (
-                      <FileAudio className="w-4 h-4 shrink-0" />
-                    )}
-                    <span className="truncate">Export Audio Track (WAV / MP3)</span>
-                  </span>
-                  {!isPro && (
-                    <span className="px-1.5 py-0.5 rounded bg-[var(--accent-amber-tint-strong)] border border-[#E5A958]/40 text-[10px] font-extrabold uppercase tracking-wider text-[var(--accent-amber-text)] shrink-0">
-                      Ad
-                    </span>
-                  )}
+                  <FileAudio className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Export Audio Track (WAV / MP3)</span>
                 </button>
                 <button
                   type="button"
@@ -322,9 +303,9 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                   disabled={isLocked}
                   onClick={() => {
                     setShowSongMenu(false);
-                    setEditTitle(song.title);
-                    setEditArtist(song.artist);
-                    setEditKey(song.key);
+                    setEditTitle(safeTitle);
+                    setEditArtist(safeArtist);
+                    setEditKey(safeKey);
                     setShowEditMetaModal(true);
                   }}
                   className="w-full px-4 py-2.5 text-left hover:bg-[var(--bg-elevated)] disabled:opacity-40 text-[var(--text-primary)]"
@@ -385,10 +366,10 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
             Key {displayKey}
           </span>
           <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-            {song.bpm} bpm
+            {safeBpm} bpm
           </span>
           <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-            {song.timeSignature}
+            {safeTimeSignature}
           </span>
           <span className="text-[13px] text-[var(--text-muted)] pl-1 tabular-nums">{totalBars} bars</span>
         </div>
@@ -461,7 +442,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                   −
                 </button>
                 <span className="w-6 text-center text-[15px] font-semibold text-[var(--text-primary)] tabular-nums">
-                  {song.transpose > 0 ? `+${song.transpose}` : song.transpose}
+                  {safeTranspose > 0 ? `+${safeTranspose}` : safeTranspose}
                 </span>
                 <button
                   type="button"
@@ -490,7 +471,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
 
               <div className="flex items-center gap-2">
                 {(['4/4', '3/4', '6/8'] as TimeSignature[]).map((ts) => {
-                  const active = song.timeSignature === ts;
+                  const active = safeTimeSignature === ts;
                   return (
                     <button
                       key={ts}
@@ -623,22 +604,26 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
             </div>
           )}
 
-          {song.sections.map((section: Section) => {
+          {safeSections.map((section: Section) => {
+            if (!section) return null;
+            const sectionName = section.name || 'Section';
+            const sectionBars = Array.isArray(section.bars) ? section.bars.filter(Boolean) : [];
             if (section.isReference) {
-              const targetSection = song.sections.find(
+              const targetSection = safeSections.find(
                 (s) =>
+                  s &&
                   !s.isReference &&
                   (s.id === section.referenceTargetId ||
-                    s.name.toLowerCase() === section.name.toLowerCase())
+                    (s.name || '').toLowerCase() === sectionName.toLowerCase())
               );
               return (
                 <section
                   key={section.id}
-                  className="rounded-3xl bg-[var(--bg-panel)] border border-dashed border-[var(--border-subtle)] px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 shadow-xs"
+                  className="rounded-3xl bg-[var(--bg-panel)] border border-dashed border-[var(--border-subtle)] px-4 sm:px-5 py-3 flex items-center justify-between gap-3 shadow-xs"
                 >
                   <div className="min-w-0">
                     <h2 className="font-serif-display text-[19px] font-bold text-[var(--text-primary)] truncate">
-                      ({section.name})
+                      ({sectionName})
                     </h2>
                     <p className="text-xs text-[var(--text-muted)]">
                       Reference block · plays without duplicating bars
@@ -649,7 +634,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => onPlaySection(targetSection.id)}
-                        aria-label={`Play ${section.name}`}
+                        aria-label={`Play ${sectionName}`}
                         className="w-9 h-9 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--accent-amber-text)] flex items-center justify-center transition"
                       >
                         <Play className="w-4 h-4" />
@@ -659,7 +644,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                       type="button"
                       disabled={isLocked}
                       onClick={() => onDeleteSection(section.id)}
-                      aria-label={`Delete reference ${section.name}`}
+                      aria-label={`Delete reference ${sectionName}`}
                       className="w-9 h-9 rounded-full hover:bg-red-500/10 disabled:opacity-35 text-red-500 flex items-center justify-center transition"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -669,8 +654,8 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
               );
             }
 
-            const secBarCount = section.bars.reduce(
-              (acc, b) => acc + (b.repeat && b.repeat > 1 ? b.repeat : 1),
+            const secBarCount = sectionBars.reduce(
+              (acc, b) => acc + (b?.repeat && b.repeat > 1 ? b.repeat : 1),
               0
             );
             const sectionStartBarNum = runningBarNum;
@@ -678,7 +663,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
             let localRunningBarNum = sectionStartBarNum;
 
             const isCollapsed = Boolean(collapsedSections[section.id]);
-            const secTranspose = (song.transpose || 0) + (section.transpose || 0);
+            const secTranspose = safeTranspose + (section.transpose || 0);
             const isRepeatOn = Boolean(section.repeat);
             const repeatCount = Math.max(2, section.repeatCount ?? 2);
             const passRule = section.lastBarCuePassRule ?? 'all';
@@ -703,7 +688,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <h2 className="font-serif-display text-[18px] sm:text-[22px] font-bold text-[var(--text-primary)] whitespace-nowrap truncate leading-snug">
-                      {section.name}
+                      {sectionName}
                     </h2>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
                       <SectionLayerDotsCluster
@@ -718,7 +703,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                       )}
                     </div>
                     <p className="text-[12px] sm:text-[13px] text-[var(--text-muted)] mt-1 tabular-nums truncate">
-                      {song.bpm} bpm · {song.timeSignature} · {secBarCount}{' '}
+                      {safeBpm} bpm · {safeTimeSignature} · {secBarCount}{' '}
                       {secBarCount === 1 ? 'bar' : 'bars'}
                     </p>
                   </div>
@@ -841,13 +826,13 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                   <div className="min-h-0 overflow-hidden">
                     {/* 4-column Bar Grid */}
                     <div className="mt-4 grid grid-cols-4 gap-2.5">
-                      {section.bars.map((bar: Bar, barIdx: number) => {
+                      {sectionBars.map((bar: Bar, barIdx: number) => {
                         const barNum = localRunningBarNum + 1;
                         const repeats = bar.repeat && bar.repeat > 1 ? bar.repeat : 1;
                         localRunningBarNum += repeats;
 
                         const isFirstInRepeat = isRepeatOn && barIdx === 0;
-                        const isLastInRepeat = isRepeatOn && barIdx === section.bars.length - 1;
+                        const isLastInRepeat = isRepeatOn && barIdx === sectionBars.length - 1;
 
                         const isBarActive = isPlaying && activeBarId === bar.id;
                         const isSplit = hasBeatSplits(bar);
@@ -910,7 +895,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                               </span>
                             )}
 
-                            {bar.meter && bar.meter !== song.timeSignature && (
+                            {bar.meter && bar.meter !== safeTimeSignature && (
                               <span className="text-[9px] text-[var(--accent-amber-text)] mt-0.5 tabular-nums">
                                 {parseMeterBeats(bar.meter)}b
                               </span>
@@ -988,46 +973,77 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                       </div>
 
                       {isRepeatOn && (
-                        <div className="flex items-center gap-2 min-w-0 max-w-full">
-                          <label
-                            htmlFor={`pass-rule-${section.id}`}
-                            className="text-[10px] font-medium tracking-[0.14em] uppercase text-[var(--text-muted)] whitespace-nowrap"
-                          >
-                            Last-bar cue
-                          </label>
-                          <select
-                            id={`pass-rule-${section.id}`}
-                            disabled={isLocked}
-                            tabIndex={isCollapsed ? -1 : undefined}
-                            value={selectRuleValue}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const nextRule: LastBarCuePassRule =
-                                val === 'all' || val === 'first' || val === 'last'
-                                  ? val
-                                  : Number(val);
-                              onUpdateSectionRepeat(section.id, {
-                                lastBarCuePassRule: nextRule,
-                              });
-                            }}
-                            className="h-8 px-2.5 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none disabled:opacity-45"
-                          >
-                            <option value="all">All times</option>
-                            <option value="first">1st time only</option>
-                            <option value="last">
-                              {repeatCount === 2
-                                ? '2nd time only (Last time)'
-                                : `${formatPassOrdinal(repeatCount)} time only (Last time)`}
-                            </option>
-                            {repeatCount > 2 &&
-                              Array.from({ length: repeatCount }, (_, i) => i + 1)
-                                .filter((p) => p > 1 && p < repeatCount)
-                                .map((passNum) => (
-                                  <option key={passNum} value={String(passNum)}>
-                                    {formatPassOrdinal(passNum)} pass only
-                                  </option>
-                                ))}
-                          </select>
+                        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                          <div className="flex items-center gap-2 min-w-0 max-w-full">
+                            <label
+                              htmlFor={`pass-rule-${section.id}`}
+                              className="text-[10px] font-medium tracking-[0.14em] uppercase text-[var(--text-muted)] whitespace-nowrap"
+                            >
+                              Last-bar cue
+                            </label>
+                            <select
+                              id={`pass-rule-${section.id}`}
+                              disabled={isLocked}
+                              tabIndex={isCollapsed ? -1 : undefined}
+                              value={selectRuleValue}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const nextRule: LastBarCuePassRule =
+                                  val === 'all' || val === 'first' || val === 'last'
+                                    ? val
+                                    : Number(val);
+                                onUpdateSectionRepeat(section.id, {
+                                  lastBarCuePassRule: nextRule,
+                                });
+                              }}
+                              className="h-8 px-2.5 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none disabled:opacity-45"
+                            >
+                              <option value="all">All times</option>
+                              <option value="first">1st time only</option>
+                              <option value="last">
+                                {repeatCount === 2
+                                  ? '2nd time only (Last time)'
+                                  : `${formatPassOrdinal(repeatCount)} time only (Last time)`}
+                              </option>
+                              {repeatCount > 2 &&
+                                Array.from({ length: repeatCount }, (_, i) => i + 1)
+                                  .filter((p) => p > 1 && p < repeatCount)
+                                  .map((passNum) => (
+                                    <option key={passNum} value={String(passNum)}>
+                                      {formatPassOrdinal(passNum)} pass only
+                                    </option>
+                                  ))}
+                            </select>
+                          </div>
+
+                          <div className="flex items-center gap-2 min-w-0 max-w-full">
+                            <label
+                              htmlFor={`repeat-voice-${section.id}`}
+                              className="text-[10px] font-medium tracking-[0.14em] uppercase text-[var(--text-muted)] whitespace-nowrap"
+                            >
+                              Repeat voice
+                            </label>
+                            <select
+                              id={`repeat-voice-${section.id}`}
+                              disabled={isLocked}
+                              tabIndex={isCollapsed ? -1 : undefined}
+                              value={section.lastBarRepeatCue ?? ''}
+                              onChange={(e) =>
+                                onUpdateSectionRepeat(section.id, {
+                                  lastBarRepeatCue: e.target.value,
+                                  lastBarRepeatCustomCueId: undefined,
+                                })
+                              }
+                              className="h-8 px-2.5 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none disabled:opacity-45"
+                            >
+                              <option value="">None (silent)</option>
+                              {BUNDLED_VOICE_CUES.map((cueItem) => (
+                                <option key={cueItem.url} value={cueItem.label}>
+                                  {cueItem.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1057,7 +1073,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
               >
                 <ListOrdered className="w-4 h-4 text-[var(--accent-amber-text)] shrink-0" />
                 <span className="whitespace-nowrap tabular-nums">
-                  Arrange ({song.sections.length})
+                  Arrange ({safeSections.length})
                 </span>
               </button>
             </div>
@@ -1126,28 +1142,30 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
             )}
           </div>
 
-          {song.lyrics.length === 0 ? (
+          {safeLyrics.length === 0 ? (
             <p className="text-sm text-[var(--text-muted)]">No lyrics added yet.</p>
           ) : (
-            song.lyrics.map((lyr) => {
-              const currentPlayingSection = song.sections.find((s) => s.id === activeSectionId);
+            safeLyrics.map((lyr, lyrIdx) => {
+              const currentPlayingSection = safeSections.find((s) => s?.id === activeSectionId);
+              const lyrLabel = lyr?.label || `Section ${lyrIdx + 1}`;
+              const lyrLines = Array.isArray(lyr?.lines) ? lyr.lines : [];
               const isHighlighted =
                 isPlaying &&
                 currentPlayingSection &&
-                currentPlayingSection.name.toLowerCase().includes(lyr.label.toLowerCase());
+                (currentPlayingSection.name || '').toLowerCase().includes(lyrLabel.toLowerCase());
 
               return (
                 <div
-                  key={lyr.id}
+                  key={lyr?.id || lyrIdx}
                   className={`rounded-2xl transition ${
                     isHighlighted ? 'bg-[var(--accent-amber-tint)] p-4 border border-[#E5A958]/50' : ''
                   }`}
                 >
                   <h3 className="text-[16px] font-medium text-[var(--text-muted)] mb-2.5">
-                    {lyr.label}
+                    {lyrLabel}
                   </h3>
                   <div className="font-sinhala space-y-1.5 text-[18px] leading-[1.7] text-[var(--text-primary)]">
-                    {lyr.lines.map((line, i) => (
+                    {lyrLines.map((line, i) => (
                       <p key={i}>{line}</p>
                     ))}
                   </div>
@@ -1265,7 +1283,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onUpdateSongMeta(editTitle.trim() || song.title, editArtist.trim() || song.artist, editKey);
+              onUpdateSongMeta(editTitle.trim() || safeTitle, editArtist.trim() || safeArtist, editKey || safeKey);
               setShowEditMetaModal(false);
             }}
             className="w-full max-w-sm rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 space-y-4 shadow-2xl"
@@ -1365,8 +1383,8 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
       {/* Arrange Sections Modal / Drawer */}
       {showArrangeModal && (
         <ArrangeSectionsModal
-          songTitle={song.title}
-          sections={song.sections}
+          songTitle={safeTitle}
+          sections={safeSections}
           isLocked={isLocked}
           onMoveSection={onMoveSection}
           onDuplicateSection={onDuplicateSection}

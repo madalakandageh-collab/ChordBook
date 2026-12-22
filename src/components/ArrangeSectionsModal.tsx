@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { LastBarCuePassRule, Section } from '../types';
 import { formatLastBarCuePassRuleLabel, formatPassOrdinal } from '../utils/chords';
+import { BUNDLED_VOICE_CUES } from '../utils/voiceCues';
 
 interface ArrangeSectionsModalProps {
   songTitle: string;
@@ -24,6 +25,8 @@ interface ArrangeSectionsModalProps {
       repeat?: boolean;
       repeatCount?: number;
       lastBarCuePassRule?: LastBarCuePassRule;
+      lastBarRepeatCue?: string;
+      lastBarRepeatCustomCueId?: string;
     }
   ) => void;
   onDeleteSection: (sectionId: string) => void;
@@ -41,14 +44,17 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
   onDeleteSection,
   onClose,
 }) => {
+  const safeSections = Array.isArray(sections) ? sections.filter(Boolean) : [];
+  const safeSongTitle = songTitle || 'Untitled Song';
+
   // Precompute live auto-recalculated bar ranges across current section order
   let runningBar = 0;
-  const barRanges = sections.map((sec) => {
+  const barRanges = safeSections.map((sec) => {
     if (sec.isReference || !Array.isArray(sec.bars) || sec.bars.length === 0) {
       return { start: 0, end: 0, span: 0 };
     }
     const span = sec.bars.reduce(
-      (acc, b) => acc + (b.repeat && b.repeat > 1 ? b.repeat : 1),
+      (acc, b) => acc + (b?.repeat && b.repeat > 1 ? b.repeat : 1),
       0
     );
     const start = runningBar + 1;
@@ -73,13 +79,13 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
         <div className="px-5 py-4 flex items-start justify-between border-b border-[var(--border-subtle)] shrink-0">
           <div>
             <p className="text-[11px] font-medium tracking-[0.22em] text-[var(--accent-amber-text)] uppercase">
-              SONG STRUCTURE · {sections.length} {sections.length === 1 ? 'SECTION' : 'SECTIONS'}
+              SONG STRUCTURE · {safeSections.length} {safeSections.length === 1 ? 'SECTION' : 'SECTIONS'}
             </p>
             <h2 className="font-serif-display text-2xl font-bold text-[var(--text-primary)] mt-0.5">
               Arrange Sections
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
-              {songTitle} · Reorder, duplicate, reference or set ||: :|| repeat passes
+              {safeSongTitle} · Reorder, duplicate, reference or set ||: :|| repeat passes
             </p>
           </div>
           <button
@@ -100,8 +106,9 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
 
         {/* Section List */}
         <div className="overflow-y-auto px-5 py-4 space-y-3 pb-6">
-          {sections.map((section, idx) => {
+          {safeSections.map((section, idx) => {
             const range = barRanges[idx];
+            const sectionName = section.name || 'Section';
             const isRef = Boolean(section.isReference);
             const isRepeatOn = Boolean(section.repeat && !isRef);
             const repeatCount = Math.max(2, section.repeatCount ?? 2);
@@ -119,7 +126,7 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                         {String(idx + 1).padStart(2, '0')}
                       </span>
                       <h3 className="font-serif-display text-lg font-bold text-[var(--text-primary)] truncate">
-                        {isRef ? `(${section.name})` : section.name}
+                        {isRef ? `(${sectionName})` : sectionName}
                       </h3>
                       {isRef ? (
                         <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[10px] font-medium text-[var(--text-muted)] uppercase tracking-wider">
@@ -151,7 +158,7 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                       type="button"
                       disabled={isLocked || idx === 0}
                       onClick={() => onMoveSection(idx, -1)}
-                      aria-label={`Move ${section.name} up`}
+                      aria-label={`Move ${sectionName} up`}
                       title="Move up"
                       className="w-9 h-9 rounded-xl bg-[var(--bg-recessed)] hover:bg-[var(--bg-elevated)] disabled:opacity-30 border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center transition"
                     >
@@ -159,9 +166,9 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={isLocked || idx === sections.length - 1}
+                      disabled={isLocked || idx === safeSections.length - 1}
                       onClick={() => onMoveSection(idx, 1)}
-                      aria-label={`Move ${section.name} down`}
+                      aria-label={`Move ${sectionName} down`}
                       title="Move down"
                       className="w-9 h-9 rounded-xl bg-[var(--bg-recessed)] hover:bg-[var(--bg-elevated)] disabled:opacity-30 border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center transition"
                     >
@@ -342,6 +349,39 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                               </button>
                             ))}
                       </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label
+                          htmlFor={`arrange-repeat-voice-${section.id}`}
+                          className="text-[11px] font-medium tracking-[0.14em] text-[var(--text-muted)] uppercase block"
+                        >
+                          REPEAT VOICE CUE (ENGLISH)
+                        </label>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          Silent on 1st pass — plays on repeat pass matching rule
+                        </p>
+                      </div>
+                      <select
+                        id={`arrange-repeat-voice-${section.id}`}
+                        disabled={isLocked}
+                        value={section.lastBarRepeatCue ?? ''}
+                        onChange={(e) =>
+                          onUpdateSectionRepeat(section.id, {
+                            lastBarRepeatCue: e.target.value,
+                            lastBarRepeatCustomCueId: undefined,
+                          })
+                        }
+                        className="h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none disabled:opacity-45"
+                      >
+                        <option value="">None (silent)</option>
+                        {BUNDLED_VOICE_CUES.map((cueItem) => (
+                          <option key={cueItem.url} value={cueItem.label}>
+                            {cueItem.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 )}

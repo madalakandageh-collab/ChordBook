@@ -110,10 +110,10 @@ function createA4PageSurface(): PageSurface {
 }
 
 function measureSectionHeight(section: Section, includeCues: boolean): number {
-  if (section.isReference) {
+  if (!section || section.isReference) {
     return 36;
   }
-  const rows = chunkBars(section.bars, 4);
+  const rows = chunkBars(section.bars ?? [], 4);
   const rowH = includeCues ? 44 : 38;
   const headerH = 22;
   const rowsGap = Math.max(0, rows.length - 1) * 6;
@@ -178,7 +178,7 @@ function drawChordSection(
   }
 
   let cursorY = y + 22;
-  const rows = chunkBars(section.bars, 4);
+  const rows = chunkBars(section.bars ?? [], 4);
   const rowH = includeCues ? 44 : 38;
   const leftSignW = isRepeat ? 22 : 14;
   const rightSignW = isRepeat ? (passBadge ? 56 : 24) : 14;
@@ -319,7 +319,13 @@ export async function downloadSongChordSheetPdf(
     }
   }
 
-  const displayKey = transposeKey(song.key, song.transpose || 0);
+  const safeTitle = song?.title || 'Untitled Song';
+  const safeArtist = song?.artist || 'Unknown Artist';
+  const safeBpm = song?.bpm || 92;
+  const safeMeter = song?.timeSignature || '4/4';
+  const safeSections = song?.sections ?? [];
+  const safeLyrics = song?.lyrics ?? [];
+  const displayKey = transposeKey(song?.key || 'C', song?.transpose || 0);
   const pages: PageSurface[] = [];
   let current = createA4PageSurface();
   pages.push(current);
@@ -331,7 +337,7 @@ export async function downloadSongChordSheetPdf(
     ctx.font = `700 28px ${SERIF_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    const titleMetrics = ctx.measureText(song.title);
+    const titleMetrics = ctx.measureText(safeTitle);
     const titleWidth = Math.min(CONTENT_W - 24, titleMetrics.width);
 
     // Classic yellow highlighter underline under bottom 36% of title
@@ -339,13 +345,13 @@ export async function downloadSongChordSheetPdf(
     ctx.fillRect(centerX - titleWidth / 2 - 4, y + 19, titleWidth + 8, 12);
 
     ctx.fillStyle = '#111827';
-    ctx.fillText(song.title, centerX, y, CONTENT_W - 12);
+    ctx.fillText(safeTitle, centerX, y, CONTENT_W - 12);
     y += 38;
 
     ctx.fillStyle = '#475569';
     ctx.font = `500 12px ${SANS_FONT}`;
     ctx.fillText(
-      `${song.artist}  ·  Key ${displayKey}  ·  ${song.bpm} BPM  ·  ${song.timeSignature}`,
+      `${safeArtist}  ·  Key ${displayKey}  ·  ${safeBpm} BPM  ·  ${safeMeter}`,
       centerX,
       y,
       CONTENT_W
@@ -367,7 +373,7 @@ export async function downloadSongChordSheetPdf(
   const maxY = PAGE_H - MARGIN_BOTTOM - 16;
 
   // Render Chord Sections across balanced 2 columns (natural left-to-right / shortest column flow)
-  for (const section of song.sections) {
+  for (const section of safeSections) {
     const secH = measureSectionHeight(section, options.includeCues);
 
     // Pick shortest column on current page that fits
@@ -401,7 +407,7 @@ export async function downloadSongChordSheetPdf(
   }
 
   // Optional Lyrics Section
-  if (options.includeLyrics && song.lyrics.length > 0) {
+  if (options.includeLyrics && safeLyrics.length > 0) {
     let lyricTop = Math.max(colY[0], colY[1]) + 10;
     if (lyricTop + 90 > maxY) {
       current = createA4PageSurface();
@@ -426,10 +432,10 @@ export async function downloadSongChordSheetPdf(
 
     let lyricColY: [number, number] = [lyricTop, lyricTop];
 
-    for (const lyr of song.lyrics) {
+    for (const lyr of safeLyrics) {
       current.ctx.font = `400 12.5px ${SANS_FONT}`;
       const wrappedBlock: string[] = [];
-      for (const rawLine of lyr.lines) {
+      for (const rawLine of lyr.lines ?? []) {
         const parts = wrapTextLines(current.ctx, rawLine, COL_W - 6);
         wrappedBlock.push(...parts);
       }
@@ -455,7 +461,7 @@ export async function downloadSongChordSheetPdf(
       current.ctx.font = `700 11px ${SANS_FONT}`;
       current.ctx.textAlign = 'left';
       current.ctx.textBaseline = 'top';
-      current.ctx.fillText(lyr.label.toUpperCase(), lx, ly, COL_W);
+      current.ctx.fillText((lyr.label || 'Lyrics').toUpperCase(), lx, ly, COL_W);
       ly += 18;
 
       current.ctx.fillStyle = '#111827';
@@ -476,7 +482,7 @@ export async function downloadSongChordSheetPdf(
     p.ctx.font = `500 9.5px ${SANS_FONT}`;
     p.ctx.textAlign = 'left';
     p.ctx.textBaseline = 'bottom';
-    p.ctx.fillText(`${song.title} · CHORDBOOK`, MARGIN_X, PAGE_H - 18);
+    p.ctx.fillText(`${safeTitle} · CHORDBOOK`, MARGIN_X, PAGE_H - 18);
 
     p.ctx.textAlign = 'right';
     p.ctx.fillText(
@@ -501,7 +507,7 @@ export async function downloadSongChordSheetPdf(
   });
 
   const slug =
-    song.title
+    safeTitle
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'chord-sheet';
