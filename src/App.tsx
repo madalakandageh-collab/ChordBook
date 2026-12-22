@@ -70,6 +70,7 @@ import {
   normalizeSongsList,
   sanitizeSetlistForLightweightJson,
   sanitizeSongForLightweightJson,
+  transposeSongToKey,
 } from './utils/chords';
 import {
   exportCustomVoiceCuesAsBase64,
@@ -945,15 +946,29 @@ export default function App() {
           onBack={() => setScreen('sheets')}
           onSaveSong={handleSaveSong}
           onOpenExportAudio={() => setShowExportAudioModal(true)}
+          onChangeKey={(targetKey: string, labelOnly = false) => {
+            if (isLocked) return;
+            if (labelOnly) {
+              updateActiveSong((s) => ({ ...s, key: targetKey.trim() || 'C' }));
+              return;
+            }
+            updateActiveSong((s) => transposeSongToKey(s, targetKey));
+          }}
+          onBpmChange={(nextBpm: number) => {
+            if (isLocked) return;
+            const clamped = Math.max(30, Math.min(300, Math.round(nextBpm)));
+            updateActiveSong((s) => ({ ...s, bpm: clamped }));
+          }}
           onTransposeChange={(delta) =>
             updateActiveSong((s) => ({
               ...s,
               transpose: Math.max(-11, Math.min(11, (s.transpose || 0) + delta)),
             }))
           }
-          onTimeSignatureChange={(ts: TimeSignature) =>
-            updateActiveSong((s) => ({ ...s, timeSignature: ts }))
-          }
+          onTimeSignatureChange={(ts: TimeSignature) => {
+            if (isLocked) return;
+            updateActiveSong((s) => ({ ...s, timeSignature: ts }));
+          }}
           onOpenBarEditor={(sectionId, barId) => {
             if (isLocked) return;
             setEditingBarTarget({ sectionId, barId });
@@ -1065,9 +1080,7 @@ export default function App() {
                   beatChords: Array.isArray(b.beatChords) ? [...b.beatChords] : undefined,
                 })),
               };
-              const next = [...list];
-              next.splice(idx + 1, 0, clone);
-              return { ...s, sections: next };
+              return { ...s, sections: [...list, clone] };
             });
           }}
           onCopyReferenceSection={(sectionId) => {
@@ -1085,9 +1098,7 @@ export default function App() {
                 isReference: true,
                 referenceTargetId: src.referenceTargetId || src.id,
               };
-              const next = [...list];
-              next.splice(idx + 1, 0, refBlock);
-              return { ...s, sections: next };
+              return { ...s, sections: [...list, refBlock] };
             });
           }}
           onExportSongProject={() => {

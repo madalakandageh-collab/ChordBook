@@ -48,19 +48,109 @@ const NOTE_TO_INDEX: Record<string, number> = {
   Cb: 11,
 };
 
-const DISPLAY_FLAT_KEYS = new Set(['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Dm', 'Gm', 'Cm', 'Fm', 'Bbm', 'Ebm']);
+export const MAJOR_KEYS = [
+  'C',
+  'C#',
+  'Db',
+  'D',
+  'Eb',
+  'E',
+  'F',
+  'F#',
+  'Gb',
+  'G',
+  'Ab',
+  'A',
+  'Bb',
+  'B',
+] as const;
+
+export const MINOR_KEYS = [
+  'Am',
+  'Bbm',
+  'Bm',
+  'Cm',
+  'C#m',
+  'Dm',
+  'Ebm',
+  'Em',
+  'Fm',
+  'F#m',
+  'Gm',
+  'G#m',
+] as const;
+
+const DISPLAY_FLAT_KEYS = new Set([
+  'F',
+  'Bb',
+  'Eb',
+  'Ab',
+  'Db',
+  'Gb',
+  'Dm',
+  'Gm',
+  'Cm',
+  'Fm',
+  'Bbm',
+  'Ebm',
+]);
+
+const STRICT_SHARP_KEYS = new Set([
+  'C#',
+  'D',
+  'E',
+  'F#',
+  'G',
+  'A',
+  'B',
+  'Bm',
+  'C#m',
+  'Em',
+  'F#m',
+  'G#m',
+]);
 
 export function normalizeRootIndex(note: string): number | null {
   const idx = NOTE_TO_INDEX[note];
   return typeof idx === 'number' ? idx : null;
 }
 
-export function transposeNote(note: string, semitones: number, preferFlats = false): string {
+export function extractKeyRoot(key: string | null | undefined): string | null {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  if (!trimmed) return null;
+  const match = trimmed.match(/^([A-G][#b]?)/);
+  return match ? match[1] : null;
+}
+
+export function getKeySemitoneInterval(
+  fromKey: string | null | undefined,
+  toKey: string | null | undefined
+): number {
+  const fromRoot = extractKeyRoot(fromKey);
+  const toRoot = extractKeyRoot(toKey);
+  if (!fromRoot || !toRoot) return 0;
+  const fromIdx = normalizeRootIndex(fromRoot);
+  const toIdx = normalizeRootIndex(toRoot);
+  if (fromIdx === null || toIdx === null) return 0;
+  const raw = (toIdx - fromIdx) % 12;
+  // Shortest musical interval in [-5, +6]
+  return ((raw + 18) % 12) - 6;
+}
+
+export function transposeNote(
+  note: string,
+  semitones: number,
+  preferFlats = false,
+  preferSharps = false
+): string {
   const idx = normalizeRootIndex(note);
   if (idx === null) return note;
   const wrapped = ((idx + semitones) % 12 + 12) % 12;
   if (preferFlats) {
     return FLAT_SCALE[wrapped];
+  }
+  if (preferSharps) {
+    return SHARP_SCALE[wrapped];
   }
   // Common stage-friendly spellings: C#, Eb, F#, Ab, Bb
   const stageScale = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -70,14 +160,16 @@ export function transposeNote(note: string, semitones: number, preferFlats = fal
 export function transposeChord(
   chord: string | null | undefined,
   semitones: number,
-  targetKey?: string
+  targetKey?: string,
+  forceRespell = false
 ): string {
   const trimmed = typeof chord === 'string' ? chord.trim() : '';
-  if (!trimmed || trimmed === '-' || trimmed === '—' || semitones === 0) {
+  if (!trimmed || trimmed === '-' || trimmed === '—' || (semitones === 0 && !forceRespell)) {
     return !trimmed || trimmed === '-' ? '—' : trimmed;
   }
 
   const preferFlats = targetKey ? DISPLAY_FLAT_KEYS.has(targetKey) : false;
+  const preferSharps = targetKey ? STRICT_SHARP_KEYS.has(targetKey) : false;
 
   // Handle slash chords e.g. G/B, Dm7/C
   const slashParts = trimmed.split('/');
@@ -87,13 +179,13 @@ export function transposeChord(
   const mainMatch = mainPart.match(/^([A-G][#b]?)(.*)$/);
   if (!mainMatch) return trimmed;
 
-  const newRoot = transposeNote(mainMatch[1], semitones, preferFlats);
+  const newRoot = transposeNote(mainMatch[1], semitones, preferFlats, preferSharps);
   let result = `${newRoot}${mainMatch[2]}`;
 
   if (bassPart) {
     const bassMatch = bassPart.match(/^([A-G][#b]?)(.*)$/);
     if (bassMatch) {
-      const newBass = transposeNote(bassMatch[1], semitones, preferFlats);
+      const newBass = transposeNote(bassMatch[1], semitones, preferFlats, preferSharps);
       result += `/${newBass}${bassMatch[2]}`;
     } else {
       result += `/${bassPart}`;
@@ -103,13 +195,60 @@ export function transposeChord(
   return result;
 }
 
+export function isMinorKey(key: string | null | undefined): boolean {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  return /^[A-G][#b]?m(?:in)?$/i.test(trimmed);
+}
+
+export function transposeSongToKey(song: Song, targetKey: string): Song {
+  const currentKey = (song.key || 'C').trim();
+  const currentIsMinor = isMinorKey(currentKey);
+  const rawTarget = targetKey.trim() || (currentIsMinor ? 'Am' : 'C');
+  const targetRoot = extractKeyRoot(rawTarget) || (currentIsMinor ? 'A' : 'C');
+  // Strictly enforce Major-to-Major and Minor-to-Minor key quality on transpose
+  const cleanTarget = currentIsMinor ? `${targetRoot}m` : targetRoot;
+  const semitones = getKeySemitoneInterval(currentKey, cleanTarget);
+  const transposeBarChordValue = (value: string | undefined): string => {
+    const clean = typeof value === 'string' ? value.trim() : '';
+    if (!clean || clean === '-' || clean === '—') return value ?? '-';
+    return transposeChord(clean, semitones, cleanTarget, true);
+  };
+
+  return {
+    ...song,
+    key: cleanTarget,
+    transpose: 0,
+    sections: (song.sections ?? []).map((sec) => {
+      if (!sec || sec.isReference) return sec;
+      return {
+        ...sec,
+        bars: (sec.bars ?? []).map((bar) => {
+          if (!bar) return bar;
+          const nextBeatChords = Array.isArray(bar.beatChords)
+            ? bar.beatChords.map((slot) => {
+                const trimmed = typeof slot === 'string' ? slot.trim() : '';
+                if (!trimmed || trimmed === '-' || trimmed === '—') return slot;
+                return transposeChord(trimmed, semitones, cleanTarget, true);
+              })
+            : undefined;
+          return {
+            ...bar,
+            chord: transposeBarChordValue(bar.chord),
+            ...(nextBeatChords !== undefined ? { beatChords: nextBeatChords } : {}),
+          };
+        }),
+      };
+    }),
+  };
+}
+
 export function transposeKey(baseKey: string | null | undefined, semitones: number): string {
   const trimmed = typeof baseKey === 'string' ? baseKey.trim() : '';
   if (!trimmed) return 'C';
   if (semitones === 0) return trimmed;
   const match = trimmed.match(/^([A-G][#b]?)(.*)$/);
   if (!match) return trimmed;
-  const newRoot = transposeNote(match[1], semitones, false);
+  const newRoot = transposeNote(match[1], semitones, false, false);
   return `${newRoot}${match[2]}`;
 }
 
@@ -774,8 +913,9 @@ export function normalizeSong(raw: Partial<Song> | null | undefined, fallbackIdx
         ? Math.round(parsedBpm)
         : 92,
     timeSignature:
-      safe.timeSignature === '3/4' || safe.timeSignature === '6/8' || safe.timeSignature === '4/4'
-        ? safe.timeSignature
+      typeof safe.timeSignature === 'string' &&
+      /^(?:[1-9]|1[0-6])\/(?:2|4|8|16)$/.test(safe.timeSignature.trim())
+        ? safe.timeSignature.trim()
         : '4/4',
     transpose:
       Number.isFinite(parsedTranspose)

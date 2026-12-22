@@ -1,6 +1,6 @@
-export type TimeSignature = '4/4' | '3/4' | '6/8';
+export type TimeSignature = '4/4' | '3/4' | '6/8' | '2/4' | '5/4' | '7/8' | '12/8' | (string & {});
 
-export type BarMeter = '4/4' | '3/4' | '2/4' | '6/8' | '5/4' | '7/8' | '9/8' | '12/8';
+export type BarMeter = '4/4' | '3/4' | '2/4' | '6/8' | '5/4' | '7/8' | '9/8' | '12/8' | (string & {});
 
 export type BeatUnit = 'Quarter' | 'Eighth' | 'Dotted' | 'Triplet';
 

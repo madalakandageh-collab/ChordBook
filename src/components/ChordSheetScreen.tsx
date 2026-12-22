@@ -47,6 +47,9 @@ import {
   formatPassOrdinal,
   getSongTotalBars,
   hasBeatSplits,
+  isMinorKey,
+  MAJOR_KEYS,
+  MINOR_KEYS,
   parseMeterBeats,
   transposeKey,
 } from '../utils/chords';
@@ -63,6 +66,8 @@ interface ChordSheetScreenProps {
   onBack: () => void;
   onSaveSong: () => void;
   onOpenExportAudio: () => void;
+  onChangeKey: (targetKey: string, labelOnly?: boolean) => void;
+  onBpmChange: (bpm: number) => void;
   onTransposeChange: (delta: number) => void;
   onTimeSignatureChange: (ts: TimeSignature) => void;
   onOpenBarEditor: (sectionId: string, barId: string) => void;
@@ -114,6 +119,8 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   onBack,
   onSaveSong,
   onOpenExportAudio,
+  onChangeKey,
+  onBpmChange,
   onTransposeChange,
   onTimeSignatureChange,
   onOpenBarEditor,
@@ -172,6 +179,20 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   const [showLyricsEditor, setShowLyricsEditor] = useState(false);
   const [lyricsDraftText, setLyricsDraftText] = useState('');
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const [showKeyPickerModal, setShowKeyPickerModal] = useState(false);
+  const [keyLabelOnly, setKeyLabelOnly] = useState(false);
+  const [keyLabelQuality, setKeyLabelQuality] = useState<'major' | 'minor'>(() =>
+    isMinorKey(transposeKey(safeKey, safeTranspose)) ? 'minor' : 'major'
+  );
+  const [showBpmPickerModal, setShowBpmPickerModal] = useState(false);
+  const [draftSongBpm, setDraftSongBpm] = useState(safeBpm);
+  const [showMeterPickerModal, setShowMeterPickerModal] = useState(false);
+  const [customMeterBeats, setCustomMeterBeats] = useState(() => parseMeterBeats(safeTimeSignature));
+  const [customMeterUnit, setCustomMeterUnit] = useState<'2' | '4' | '8' | '16'>(() => {
+    const parts = safeTimeSignature.split('/');
+    const unit = parts[1];
+    return unit === '2' || unit === '4' || unit === '8' || unit === '16' ? unit : '4';
+  });
 
   const handleExportAudioClick = () => {
     setShowSongMenu(false);
@@ -373,17 +394,59 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
         </div>
       )}
 
-      {/* Metadata Badges */}
+      {/* Interactive Metadata Badges */}
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-          Key {displayKey}
-        </span>
-        <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-          {safeBpm} bpm
-        </span>
-        <span className="px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs">
-          {safeTimeSignature}
-        </span>
+        <button
+          type="button"
+          disabled={isLocked}
+          onClick={() => {
+            if (isLocked) return;
+            setKeyLabelOnly(false);
+            setKeyLabelQuality(isMinorKey(displayKey) ? 'minor' : 'major');
+            setShowKeyPickerModal(true);
+          }}
+          title={isLocked ? 'Unlock screen to change key' : 'Tap to change key & auto-transpose all chords'}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] hover:border-[#E5A958]/70 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs transition"
+        >
+          <span>Key {displayKey}</span>
+          {!isLocked && <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+        </button>
+
+        <button
+          type="button"
+          disabled={isLocked}
+          onClick={() => {
+            if (isLocked) return;
+            setDraftSongBpm(Math.max(30, Math.min(300, Math.round(safeBpm))));
+            setShowBpmPickerModal(true);
+          }}
+          title={isLocked ? 'Unlock screen to change BPM' : 'Tap to edit song BPM'}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] hover:border-[#E5A958]/70 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs transition"
+        >
+          <span>{safeBpm} bpm</span>
+          {!isLocked && <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+        </button>
+
+        <button
+          type="button"
+          disabled={isLocked}
+          onClick={() => {
+            if (isLocked) return;
+            setCustomMeterBeats(Math.max(1, Math.min(16, parseMeterBeats(safeTimeSignature))));
+            const parts = safeTimeSignature.split('/');
+            const unit = parts[1];
+            setCustomMeterUnit(
+              unit === '2' || unit === '4' || unit === '8' || unit === '16' ? unit : '4'
+            );
+            setShowMeterPickerModal(true);
+          }}
+          title={isLocked ? 'Unlock screen to change time signature' : 'Tap to change time signature'}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] hover:border-[#E5A958]/70 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed border border-[var(--border-subtle)] text-[13px] font-medium text-[var(--text-primary)] tabular-nums shadow-xs transition"
+        >
+          <span>{safeTimeSignature}</span>
+          {!isLocked && <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+        </button>
+
         <span className="text-[13px] text-[var(--text-muted)] pl-1 tabular-nums">{totalBars} bars</span>
       </div>
 
@@ -1527,6 +1590,388 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Key Picker & Auto-Transpose Modal */}
+      {showKeyPickerModal && (() => {
+        const currentIsMinor = isMinorKey(displayKey);
+        const visibleQuality: 'major' | 'minor' = keyLabelOnly
+          ? keyLabelQuality
+          : currentIsMinor
+          ? 'minor'
+          : 'major';
+        const keysToDisplay = visibleQuality === 'minor' ? MINOR_KEYS : MAJOR_KEYS;
+
+        return (
+          <div
+            style={{ backgroundColor: 'var(--bg-backdrop)' }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setShowKeyPickerModal(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 space-y-5 shadow-2xl max-h-[85vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-medium tracking-[0.2em] text-[var(--accent-amber-text)] uppercase">
+                    {keyLabelOnly ? 'Fix Key Label Only' : 'Auto-Transpose Song'}
+                  </p>
+                  <h3 className="font-serif-display text-xl font-bold text-[var(--text-primary)] mt-0.5">
+                    {visibleQuality === 'minor' ? 'Select Minor Key' : 'Select Major Key'}
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                    Currently <span className="font-semibold text-[var(--text-primary)]">Key {displayKey}</span> ·{' '}
+                    {keyLabelOnly
+                      ? 'Changes only the displayed key label without altering chords.'
+                      : visibleQuality === 'minor'
+                      ? 'Minor-to-Minor transpose keeps every chord quality intact.'
+                      : 'Major-to-Major transpose keeps every chord quality intact.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowKeyPickerModal(false)}
+                  aria-label="Close key selector"
+                  className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-[11px] font-medium tracking-[0.18em] text-[var(--text-muted)] uppercase">
+                  {visibleQuality === 'minor' ? 'Minor Keys' : 'Major Keys'}
+                </p>
+                <div
+                  className={`grid gap-2 ${
+                    visibleQuality === 'minor'
+                      ? 'grid-cols-4 sm:grid-cols-6'
+                      : 'grid-cols-5 sm:grid-cols-7'
+                  }`}
+                >
+                  {keysToDisplay.map((k) => {
+                    const active = displayKey === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => {
+                          onChangeKey(k, keyLabelOnly);
+                          setShowKeyPickerModal(false);
+                          showToast(
+                            keyLabelOnly
+                              ? `Key label changed to Key ${k} (chords unchanged)`
+                              : `Transposed all chords to Key ${k}`
+                          );
+                        }}
+                        className={`h-10 rounded-xl border text-sm font-semibold transition active:scale-95 ${
+                          active
+                            ? 'bg-[var(--accent-amber-tint)] border-[#E5A958] text-[var(--accent-amber-text)]'
+                            : 'bg-[var(--bg-recessed)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#E5A958]/70 hover:bg-[var(--bg-elevated)]'
+                        }`}
+                      >
+                        {k}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Optional Label-Only Fix Toggle & Major/Minor Switch */}
+              <div className="pt-3.5 border-t border-[var(--border-subtle)] space-y-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={keyLabelOnly}
+                  onClick={() => {
+                    setKeyLabelOnly((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setKeyLabelQuality(currentIsMinor ? 'minor' : 'major');
+                      }
+                      return next;
+                    });
+                  }}
+                  className="w-full flex items-center justify-between gap-3 text-left"
+                >
+                  <span className="text-xs font-medium text-[var(--text-primary)] leading-snug">
+                    Change key label only (don&apos;t transpose chords)
+                  </span>
+                  <span
+                    className={`w-9 h-5 rounded-full p-0.5 transition flex items-center shrink-0 ${
+                      keyLabelOnly ? 'bg-[#E5A958]' : 'bg-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-full bg-[var(--switch-knob)] shadow-xs transition-transform ${
+                        keyLabelOnly ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {keyLabelOnly && (
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)]">
+                    <button
+                      type="button"
+                      onClick={() => setKeyLabelQuality('major')}
+                      className={`h-8 rounded-lg text-xs font-semibold transition ${
+                        keyLabelQuality === 'major'
+                          ? 'bg-[var(--accent-amber-tint)] border border-[#E5A958] text-[var(--accent-amber-text)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Major
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKeyLabelQuality('minor')}
+                      className={`h-8 rounded-lg text-xs font-semibold transition ${
+                        keyLabelQuality === 'minor'
+                          ? 'bg-[var(--accent-amber-tint)] border border-[#E5A958] text-[var(--accent-amber-text)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Minor
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Song Tempo (BPM) Editor Modal */}
+      {showBpmPickerModal && (
+        <div
+          style={{ backgroundColor: 'var(--bg-backdrop)' }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowBpmPickerModal(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clamped = Math.max(30, Math.min(300, Math.round(Number(draftSongBpm) || safeBpm)));
+              onBpmChange(clamped);
+              setShowBpmPickerModal(false);
+              showToast(`Song tempo set to ${clamped} BPM`);
+            }}
+            className="w-full max-w-sm rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 space-y-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-medium tracking-[0.2em] text-[var(--accent-amber-text)] uppercase">
+                  Global Song Tempo
+                </p>
+                <h3 className="font-serif-display text-xl font-bold text-[var(--text-primary)] mt-0.5">
+                  Edit BPM
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBpmPickerModal(false)}
+                aria-label="Close BPM editor"
+                className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDraftSongBpm((prev) => Math.max(30, (Number(prev) || 92) - 1))}
+                aria-label="Decrease song BPM"
+                className="w-11 h-11 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xl font-semibold hover:border-[#E5A958] transition shrink-0"
+              >
+                −
+              </button>
+              <input
+                type="number"
+                min={30}
+                max={300}
+                value={draftSongBpm}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setDraftSongBpm(Number.isFinite(val) ? val : 30);
+                }}
+                aria-label="Song BPM value"
+                className="flex-1 h-11 px-3 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-center text-xl font-bold text-[var(--accent-amber-text)] tabular-nums focus:border-[#E5A958] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setDraftSongBpm((prev) => Math.min(300, (Number(prev) || 92) + 1))}
+                aria-label="Increase song BPM"
+                className="w-11 h-11 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xl font-semibold hover:border-[#E5A958] transition shrink-0"
+              >
+                +
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <input
+                type="range"
+                min={30}
+                max={300}
+                step={1}
+                value={Math.max(30, Math.min(300, Math.round(Number(draftSongBpm) || 92)))}
+                onChange={(e) => setDraftSongBpm(Number(e.target.value))}
+                aria-label="Song BPM slider"
+                className="amber-slider"
+              />
+              <div className="flex justify-between text-[11px] text-[var(--text-subtle)] tabular-nums">
+                <span>30 BPM</span>
+                <span>300 BPM</span>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+              Updates the bottom player bar and all sections inheriting the song tempo. Custom section BPM overrides are preserved.
+            </p>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowBpmPickerModal(false)}
+                className="px-4 h-11 rounded-full bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition shrink-0"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-11 rounded-full bg-[#E5A958] text-[#121212] font-semibold text-sm hover:bg-[#ecb66c] transition"
+              >
+                Apply BPM
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Song Time Signature Selector Modal */}
+      {showMeterPickerModal && (
+        <div
+          style={{ backgroundColor: 'var(--bg-backdrop)' }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowMeterPickerModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 space-y-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-medium tracking-[0.2em] text-[var(--accent-amber-text)] uppercase">
+                  Global Time Signature
+                </p>
+                <h3 className="font-serif-display text-xl font-bold text-[var(--text-primary)] mt-0.5">
+                  Select Beats per Bar
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMeterPickerModal(false)}
+                aria-label="Close time signature selector"
+                className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              {(['4/4', '3/4', '6/8', '2/4', '5/4', '7/8', '12/8'] as TimeSignature[]).map((ts) => {
+                const active = safeTimeSignature === ts;
+                return (
+                  <button
+                    key={ts}
+                    type="button"
+                    onClick={() => {
+                      onTimeSignatureChange(ts);
+                      setShowMeterPickerModal(false);
+                      showToast(`Time signature set to ${ts}`);
+                    }}
+                    className={`h-11 rounded-xl border text-sm font-semibold tabular-nums transition active:scale-95 ${
+                      active
+                        ? 'bg-[var(--accent-amber-tint)] border-[#E5A958] text-[var(--accent-amber-text)]'
+                        : 'bg-[var(--bg-recessed)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[#E5A958]/70 hover:bg-[var(--bg-elevated)]'
+                    }`}
+                  >
+                    {ts}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+              <p className="text-[11px] font-medium tracking-[0.18em] text-[var(--text-muted)] uppercase">
+                Custom Beats per Bar
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCustomMeterBeats((b) => Math.max(1, b - 1))}
+                  aria-label="Decrease custom beats"
+                  className="w-10 h-10 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-lg font-semibold hover:border-[#E5A958] transition shrink-0"
+                >
+                  −
+                </button>
+                <input
+                  type="number"
+                  min={1}
+                  max={16}
+                  value={customMeterBeats}
+                  onChange={(e) => {
+                    const val = Math.round(Number(e.target.value));
+                    if (Number.isFinite(val)) setCustomMeterBeats(Math.max(1, Math.min(16, val)));
+                  }}
+                  aria-label="Custom beats per bar"
+                  className="w-16 h-10 px-2 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-center text-base font-bold text-[var(--accent-amber-text)] tabular-nums focus:border-[#E5A958] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setCustomMeterBeats((b) => Math.min(16, b + 1))}
+                  aria-label="Increase custom beats"
+                  className="w-10 h-10 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-lg font-semibold hover:border-[#E5A958] transition shrink-0"
+                >
+                  +
+                </button>
+                <select
+                  value={customMeterUnit}
+                  onChange={(e) =>
+                    setCustomMeterUnit(e.target.value as '2' | '4' | '8' | '16')
+                  }
+                  aria-label="Custom beat unit"
+                  className="h-10 px-2.5 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-sm font-semibold text-[var(--text-primary)] tabular-nums focus:border-[#E5A958] focus:outline-none"
+                >
+                  <option value="2">/2</option>
+                  <option value="4">/4</option>
+                  <option value="8">/8</option>
+                  <option value="16">/16</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const safeBeats = Math.max(1, Math.min(16, Math.round(customMeterBeats) || 4));
+                    const nextTs = `${safeBeats}/${customMeterUnit}` as TimeSignature;
+                    onTimeSignatureChange(nextTs);
+                    setShowMeterPickerModal(false);
+                    showToast(`Time signature set to ${nextTs}`);
+                  }}
+                  className="flex-1 h-10 px-3 rounded-xl bg-[#E5A958] text-[#121212] font-semibold text-xs hover:bg-[#ecb66c] transition whitespace-nowrap"
+                >
+                  Apply {customMeterBeats}/{customMeterUnit}
+                </button>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+              Updates the bottom player bar and sections inheriting the default time signature. Custom section overrides are preserved.
+            </p>
+          </div>
         </div>
       )}
 

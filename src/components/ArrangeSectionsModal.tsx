@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -44,6 +44,18 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
 }) => {
   const safeSections = Array.isArray(sections) ? sections.filter(Boolean) : [];
   const safeSongTitle = songTitle || 'Untitled Song';
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const shouldScrollToBottomRef = useRef(false);
+
+  useEffect(() => {
+    if (!shouldScrollToBottomRef.current) return;
+    shouldScrollToBottomRef.current = false;
+    const container = listRef.current;
+    if (!container) return;
+    requestAnimationFrame(() => {
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    });
+  }, [safeSections.length]);
 
   // Precompute live auto-recalculated bar ranges across current section order
   let runningBar = 0;
@@ -103,7 +115,7 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
         )}
 
         {/* Section List */}
-        <div className="overflow-y-auto px-5 py-4 space-y-3 pb-6">
+        <div ref={listRef} className="overflow-y-auto px-5 py-4 space-y-3 pb-6">
           {safeSections.map((section, idx) => {
             const range = barRanges[idx];
             const sectionName = section.name || 'Section';
@@ -190,7 +202,10 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                   <button
                     type="button"
                     disabled={isLocked}
-                    onClick={() => onDuplicateSection(section.id)}
+                    onClick={() => {
+                      shouldScrollToBottomRef.current = true;
+                      onDuplicateSection(section.id);
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-recessed)] hover:bg-[var(--bg-elevated)] disabled:opacity-40 border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] transition"
                   >
                     <Copy className="w-3.5 h-3.5 text-[var(--accent-amber-text)]" />
@@ -201,7 +216,10 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                     <button
                       type="button"
                       disabled={isLocked}
-                      onClick={() => onCopyReferenceSection(section.id)}
+                      onClick={() => {
+                        shouldScrollToBottomRef.current = true;
+                        onCopyReferenceSection(section.id);
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-recessed)] hover:bg-[var(--bg-elevated)] disabled:opacity-40 border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] transition"
                     >
                       <BookmarkPlus className="w-3.5 h-3.5 text-[var(--accent-amber-text)]" />
