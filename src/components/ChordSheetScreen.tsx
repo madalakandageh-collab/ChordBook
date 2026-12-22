@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type {
   Bar,
+  BarMeter,
   LastBarCuePassRule,
   LyricSection,
   MetronomeSettings,
@@ -41,6 +42,7 @@ import {
   copyTextToClipboard,
   createSongJsonTemplate,
   formatBarChordsSummary,
+  formatCustomCuePassBadge,
   formatLastBarCuePassPrintBadge,
   formatPassOrdinal,
   getSongTotalBars,
@@ -48,7 +50,6 @@ import {
   parseMeterBeats,
   transposeKey,
 } from '../utils/chords';
-import { BUNDLED_VOICE_CUES } from '../utils/voiceCues';
 
 interface ChordSheetScreenProps {
   song: Song;
@@ -77,8 +78,14 @@ interface ChordSheetScreenProps {
       repeat?: boolean;
       repeatCount?: number;
       lastBarCuePassRule?: LastBarCuePassRule;
-      lastBarRepeatCue?: string;
-      lastBarRepeatCustomCueId?: string;
+      voiceCuePassRule?: LastBarCuePassRule;
+    }
+  ) => void;
+  onUpdateSectionTempoMeter: (
+    sectionId: string,
+    patch: {
+      bpm?: number;
+      meter?: BarMeter;
     }
   ) => void;
   onMoveSection: (index: number, direction: -1 | 1) => void;
@@ -118,6 +125,7 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   onRenameSection,
   onDeleteSection,
   onUpdateSectionRepeat,
+  onUpdateSectionTempoMeter,
   onMoveSection,
   onDuplicateSection,
   onCopyReferenceSection,
@@ -142,6 +150,14 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
   const [showPrintSheetModal, setShowPrintSheetModal] = useState(false);
   const [newSectionName, setNewSectionName] = useState('');
   const [renamingSection, setRenamingSection] = useState<{ id: string; name: string } | null>(null);
+  const [editingSectionTiming, setEditingSectionTiming] = useState<{
+    id: string;
+    name: string;
+    bpm: number;
+    meter: BarMeter;
+    hasCustomBpm: boolean;
+    hasCustomMeter: boolean;
+  } | null>(null);
   const [showEditMetaModal, setShowEditMetaModal] = useState(false);
   const safeSections = Array.isArray(song?.sections) ? song.sections : [];
   const safeLyrics = Array.isArray(song?.lyrics) ? song.lyrics : [];
@@ -680,6 +696,24 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                 ? 'last'
                 : String(passRule);
 
+            const voiceCuePassRule = section.voiceCuePassRule ?? 'all';
+            const voiceCueSelectValue =
+              voiceCuePassRule === 'all'
+                ? 'all'
+                : voiceCuePassRule === 'first' || voiceCuePassRule === 1
+                ? 'first'
+                : voiceCuePassRule === 'last' || voiceCuePassRule === repeatCount
+                ? 'last'
+                : String(voiceCuePassRule);
+
+            const sectionEffectiveBpm =
+              Number.isFinite(Number(section.bpm)) && Number(section.bpm) > 0
+                ? Number(section.bpm)
+                : safeBpm;
+            const sectionEffectiveMeter = (section.meter || safeTimeSignature) as BarMeter;
+            const hasCustomSectionTiming =
+              section.bpm !== undefined || section.meter !== undefined;
+
             return (
               <section
                 key={section.id}
@@ -702,10 +736,32 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                         </span>
                       )}
                     </div>
-                    <p className="text-[12px] sm:text-[13px] text-[var(--text-muted)] mt-1 tabular-nums truncate">
-                      {safeBpm} bpm · {safeTimeSignature} · {secBarCount}{' '}
-                      {secBarCount === 1 ? 'bar' : 'bars'}
-                    </p>
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() =>
+                        setEditingSectionTiming({
+                          id: section.id,
+                          name: sectionName,
+                          bpm: sectionEffectiveBpm,
+                          meter: sectionEffectiveMeter,
+                          hasCustomBpm: section.bpm !== undefined,
+                          hasCustomMeter: section.meter !== undefined,
+                        })
+                      }
+                      title={isLocked ? undefined : 'Tap to edit section tempo & time signature'}
+                      className={`mt-1 text-[12px] sm:text-[13px] tabular-nums truncate max-w-full inline-flex items-center gap-1.5 transition ${
+                        hasCustomSectionTiming
+                          ? 'text-[var(--accent-amber-text)] font-medium'
+                          : 'text-[var(--text-muted)]'
+                      } hover:text-[var(--accent-amber-text)] disabled:cursor-default disabled:hover:text-[var(--text-muted)]`}
+                    >
+                      <span>
+                        {sectionEffectiveBpm} bpm · {sectionEffectiveMeter} · {secBarCount}{' '}
+                        {secBarCount === 1 ? 'bar' : 'bars'}
+                      </span>
+                      {!isLocked && <Edit3 className="w-3 h-3 opacity-60 shrink-0" />}
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-0.5 sm:gap-1 relative shrink-0">
@@ -776,6 +832,23 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                             className="w-full px-3.5 py-2 text-left hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                           >
                             Rename section
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSectionMenuId(null);
+                              setEditingSectionTiming({
+                                id: section.id,
+                                name: sectionName,
+                                bpm: sectionEffectiveBpm,
+                                meter: sectionEffectiveMeter,
+                                hasCustomBpm: section.bpm !== undefined,
+                                hasCustomMeter: section.meter !== undefined,
+                              });
+                            }}
+                            className="w-full px-3.5 py-2 text-left hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                          >
+                            Edit Section Tempo/Beats
                           </button>
                           <button
                             type="button"
@@ -891,13 +964,31 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                             {(bar.cue || bar.voiceCountLocked) && (
                               <span className="text-[10px] text-[var(--accent-amber-text)] mt-0.5 truncate max-w-full">
                                 {bar.cue ? bar.cue : 'count'}
-                                {isLastInRepeat && passPrintBadge ? ` ${passPrintBadge}` : ''}
+                                {bar.customCueId && bar.customCuePassRule
+                                  ? formatCustomCuePassBadge(bar.customCuePassRule)
+                                    ? ` ${formatCustomCuePassBadge(bar.customCuePassRule)}`
+                                    : ''
+                                  : isLastInRepeat && passPrintBadge
+                                  ? ` ${passPrintBadge}`
+                                  : ''}
                               </span>
                             )}
 
-                            {bar.meter && bar.meter !== safeTimeSignature && (
+                            {((bar.meter && bar.meter !== sectionEffectiveMeter) ||
+                              (bar.tempo !== undefined && bar.tempo !== sectionEffectiveBpm)) && (
                               <span className="text-[9px] text-[var(--accent-amber-text)] mt-0.5 tabular-nums">
-                                {parseMeterBeats(bar.meter)}b
+                                {bar.meter && bar.meter !== sectionEffectiveMeter
+                                  ? `${parseMeterBeats(bar.meter)}b`
+                                  : ''}
+                                {bar.meter &&
+                                bar.meter !== sectionEffectiveMeter &&
+                                bar.tempo !== undefined &&
+                                bar.tempo !== sectionEffectiveBpm
+                                  ? ' · '
+                                  : ''}
+                                {bar.tempo !== undefined && bar.tempo !== sectionEffectiveBpm
+                                  ? `${bar.tempo}`
+                                  : ''}
                               </span>
                             )}
                           </button>
@@ -941,9 +1032,14 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
                                 const next = Math.max(2, repeatCount - 1);
                                 const nextRule =
                                   typeof passRule === 'number' && passRule > next ? 'last' : passRule;
+                                const nextVoiceRule =
+                                  typeof voiceCuePassRule === 'number' && voiceCuePassRule > next
+                                    ? 'last'
+                                    : voiceCuePassRule;
                                 onUpdateSectionRepeat(section.id, {
                                   repeatCount: next,
                                   lastBarCuePassRule: nextRule,
+                                  voiceCuePassRule: nextVoiceRule,
                                 });
                               }}
                               aria-label="Decrease section repeats"
@@ -1018,30 +1114,43 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
 
                           <div className="flex items-center gap-2 min-w-0 max-w-full">
                             <label
-                              htmlFor={`repeat-voice-${section.id}`}
+                              htmlFor={`voice-cue-pass-${section.id}`}
                               className="text-[10px] font-medium tracking-[0.14em] uppercase text-[var(--text-muted)] whitespace-nowrap"
                             >
-                              Repeat voice
+                              Voice cue pass
                             </label>
                             <select
-                              id={`repeat-voice-${section.id}`}
+                              id={`voice-cue-pass-${section.id}`}
                               disabled={isLocked}
                               tabIndex={isCollapsed ? -1 : undefined}
-                              value={section.lastBarRepeatCue ?? ''}
-                              onChange={(e) =>
+                              value={voiceCueSelectValue}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const nextRule: LastBarCuePassRule =
+                                  val === 'all' || val === 'first' || val === 'last'
+                                    ? val
+                                    : Number(val);
                                 onUpdateSectionRepeat(section.id, {
-                                  lastBarRepeatCue: e.target.value,
-                                  lastBarRepeatCustomCueId: undefined,
-                                })
-                              }
+                                  voiceCuePassRule: nextRule,
+                                });
+                              }}
                               className="h-8 px-2.5 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none disabled:opacity-45"
                             >
-                              <option value="">None (silent)</option>
-                              {BUNDLED_VOICE_CUES.map((cueItem) => (
-                                <option key={cueItem.url} value={cueItem.label}>
-                                  {cueItem.label}
-                                </option>
-                              ))}
+                              <option value="all">All times</option>
+                              <option value="first">1st pass only</option>
+                              {repeatCount > 2 &&
+                                Array.from({ length: repeatCount }, (_, i) => i + 1)
+                                  .filter((p) => p > 1 && p < repeatCount)
+                                  .map((passNum) => (
+                                    <option key={passNum} value={String(passNum)}>
+                                      Pass {passNum}
+                                    </option>
+                                  ))}
+                              <option value="last">
+                                {repeatCount === 2
+                                  ? '2nd pass (Repeat)'
+                                  : `Final pass (Pass ${repeatCount})`}
+                              </option>
                             </select>
                           </div>
                         </div>
@@ -1270,6 +1379,185 @@ export const ChordSheetScreen: React.FC<ChordSheetScreenProps> = ({
             >
               Save name
             </button>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Section Tempo / Beats Modal */}
+      {editingSectionTiming && (
+        <div
+          style={{ backgroundColor: 'var(--bg-backdrop)' }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clampedBpm = Math.max(
+                20,
+                Math.min(300, Math.round(Number(editingSectionTiming.bpm) || safeBpm))
+              );
+              onUpdateSectionTempoMeter(editingSectionTiming.id, {
+                bpm: clampedBpm,
+                meter: editingSectionTiming.meter,
+              });
+              setEditingSectionTiming(null);
+            }}
+            className="w-full max-w-sm rounded-t-3xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 space-y-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-serif-display text-xl font-bold text-[var(--text-primary)] truncate">
+                  Section Tempo &amp; Beats
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
+                  {editingSectionTiming.name} · applies to all bars
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingSectionTiming(null)}
+                aria-label="Close section tempo editor"
+                className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Tempo (BPM) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="section-tempo-bpm-input"
+                  className="text-[11px] font-medium tracking-[0.18em] text-[var(--text-muted)] uppercase"
+                >
+                  Tempo (BPM)
+                </label>
+                <span className="text-xs text-[var(--text-subtle)] tabular-nums">
+                  Song: {safeBpm} bpm
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingSectionTiming((prev) =>
+                      prev ? { ...prev, bpm: Math.max(20, prev.bpm - 1) } : null
+                    )
+                  }
+                  aria-label="Decrease section BPM"
+                  className="w-10 h-10 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-lg font-semibold hover:border-[#E5A958] transition"
+                >
+                  −
+                </button>
+                <input
+                  id="section-tempo-bpm-input"
+                  type="number"
+                  min={20}
+                  max={300}
+                  value={editingSectionTiming.bpm}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setEditingSectionTiming((prev) =>
+                      prev ? { ...prev, bpm: Number.isFinite(val) ? val : prev.bpm } : null
+                    );
+                  }}
+                  className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-center text-base font-bold text-[var(--accent-amber-text)] tabular-nums focus:border-[#E5A958] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingSectionTiming((prev) =>
+                      prev ? { ...prev, bpm: Math.min(300, prev.bpm + 1) } : null
+                    )
+                  }
+                  aria-label="Increase section BPM"
+                  className="w-10 h-10 rounded-xl bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-lg font-semibold hover:border-[#E5A958] transition"
+                >
+                  +
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[70, 80, 90, 100, 110, 120, 130, 140].map((presetBpm) => (
+                  <button
+                    key={presetBpm}
+                    type="button"
+                    onClick={() =>
+                      setEditingSectionTiming((prev) => (prev ? { ...prev, bpm: presetBpm } : null))
+                    }
+                    className={`px-2.5 py-1 rounded-full border text-[11px] font-medium tabular-nums transition ${
+                      editingSectionTiming.bpm === presetBpm
+                        ? 'bg-[var(--accent-amber-tint)] border-[#E5A958] text-[var(--accent-amber-text)]'
+                        : 'bg-[var(--bg-recessed)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {presetBpm}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Time Signature (Beats) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium tracking-[0.18em] text-[var(--text-muted)] uppercase">
+                  Time Signature (Beats)
+                </span>
+                <span className="text-xs text-[var(--text-subtle)] tabular-nums">
+                  Song: {safeTimeSignature}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {(['4/4', '3/4', '2/4', '6/8', '5/4', '7/8', '9/8', '12/8'] as BarMeter[]).map(
+                  (meterOpt) => {
+                    const active = editingSectionTiming.meter === meterOpt;
+                    return (
+                      <button
+                        key={meterOpt}
+                        type="button"
+                        onClick={() =>
+                          setEditingSectionTiming((prev) =>
+                            prev ? { ...prev, meter: meterOpt } : null
+                          )
+                        }
+                        className={`h-9 rounded-xl border text-xs font-semibold tabular-nums transition ${
+                          active
+                            ? 'bg-[var(--accent-amber-tint)] border-[#E5A958] text-[var(--accent-amber-text)]'
+                            : 'bg-[var(--bg-recessed)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                        }`}
+                      >
+                        {meterOpt}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+              Updates all bars in this section at once. You can still tap any individual bar to override its tempo or beats.
+            </p>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSectionTempoMeter(editingSectionTiming.id, {
+                    bpm: undefined,
+                    meter: undefined,
+                  });
+                  setEditingSectionTiming(null);
+                }}
+                className="px-3.5 h-11 rounded-full bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition shrink-0"
+              >
+                Reset
+              </button>
+              <button
+                type="submit"
+                className="flex-1 h-11 rounded-full bg-[#E5A958] text-[#121212] font-semibold text-sm hover:bg-[#ecb66c] transition"
+              >
+                Apply to Section
+              </button>
+            </div>
           </form>
         </div>
       )}

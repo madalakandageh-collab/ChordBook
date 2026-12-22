@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import type { LastBarCuePassRule, Section } from '../types';
 import { formatLastBarCuePassRuleLabel, formatPassOrdinal } from '../utils/chords';
-import { BUNDLED_VOICE_CUES } from '../utils/voiceCues';
 
 interface ArrangeSectionsModalProps {
   songTitle: string;
@@ -25,8 +24,7 @@ interface ArrangeSectionsModalProps {
       repeat?: boolean;
       repeatCount?: number;
       lastBarCuePassRule?: LastBarCuePassRule;
-      lastBarRepeatCue?: string;
-      lastBarRepeatCustomCueId?: string;
+      voiceCuePassRule?: LastBarCuePassRule;
     }
   ) => void;
   onDeleteSection: (sectionId: string) => void;
@@ -249,9 +247,15 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                             const next = Math.max(2, repeatCount - 1);
                             const nextRule =
                               typeof passRule === 'number' && passRule > next ? 'last' : passRule;
+                            const currentVoiceRule = section.voiceCuePassRule ?? 'all';
+                            const nextVoiceRule =
+                              typeof currentVoiceRule === 'number' && currentVoiceRule > next
+                                ? 'last'
+                                : currentVoiceRule;
                             onUpdateSectionRepeat(section.id, {
                               repeatCount: next,
                               lastBarCuePassRule: nextRule,
+                              voiceCuePassRule: nextVoiceRule,
                             });
                           }}
                           className="w-7 h-7 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] disabled:opacity-35 flex items-center justify-center text-sm"
@@ -354,33 +358,53 @@ export const ArrangeSectionsModal: React.FC<ArrangeSectionsModalProps> = ({
                     <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <label
-                          htmlFor={`arrange-repeat-voice-${section.id}`}
+                          htmlFor={`arrange-voice-cue-pass-${section.id}`}
                           className="text-[11px] font-medium tracking-[0.14em] text-[var(--text-muted)] uppercase block"
                         >
-                          REPEAT VOICE CUE (ENGLISH)
+                          VOICE CUE PASS
                         </label>
                         <p className="text-[10px] text-[var(--text-muted)]">
-                          Silent on 1st pass — plays on repeat pass matching rule
+                          Choose which pass plays this section&apos;s assigned Voice Cue
                         </p>
                       </div>
                       <select
-                        id={`arrange-repeat-voice-${section.id}`}
+                        id={`arrange-voice-cue-pass-${section.id}`}
                         disabled={isLocked}
-                        value={section.lastBarRepeatCue ?? ''}
-                        onChange={(e) =>
-                          onUpdateSectionRepeat(section.id, {
-                            lastBarRepeatCue: e.target.value,
-                            lastBarRepeatCustomCueId: undefined,
-                          })
+                        value={
+                          (section.voiceCuePassRule ?? 'all') === 'all'
+                            ? 'all'
+                            : section.voiceCuePassRule === 'first' || section.voiceCuePassRule === 1
+                            ? 'first'
+                            : section.voiceCuePassRule === 'last' ||
+                              section.voiceCuePassRule === repeatCount
+                            ? 'last'
+                            : String(section.voiceCuePassRule)
                         }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const nextRule: LastBarCuePassRule =
+                            val === 'all' || val === 'first' || val === 'last' ? val : Number(val);
+                          onUpdateSectionRepeat(section.id, {
+                            voiceCuePassRule: nextRule,
+                          });
+                        }}
                         className="h-8 px-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none disabled:opacity-45"
                       >
-                        <option value="">None (silent)</option>
-                        {BUNDLED_VOICE_CUES.map((cueItem) => (
-                          <option key={cueItem.url} value={cueItem.label}>
-                            {cueItem.label}
-                          </option>
-                        ))}
+                        <option value="all">All times</option>
+                        <option value="first">1st pass only</option>
+                        {repeatCount > 2 &&
+                          Array.from({ length: repeatCount }, (_, i) => i + 1)
+                            .filter((p) => p > 1 && p < repeatCount)
+                            .map((passNum) => (
+                              <option key={passNum} value={String(passNum)}>
+                                Pass {passNum}
+                              </option>
+                            ))}
+                        <option value="last">
+                          {repeatCount === 2
+                            ? '2nd pass (Repeat)'
+                            : `Final pass (Pass ${repeatCount})`}
+                        </option>
                       </select>
                     </div>
                   </div>

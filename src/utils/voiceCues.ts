@@ -1,4 +1,4 @@
-import type { CustomVoiceCue, SerializedVoiceCue } from '../types';
+import type { CustomVoiceCue, LastBarCuePassRule, SerializedVoiceCue } from '../types';
 import { getGlobalAudioContext } from '../audio/globalAudioContext';
 
 export interface BundledVoiceCue {
@@ -137,6 +137,17 @@ export async function renameCustomVoiceCue(id: string, newName: string): Promise
   return updated;
 }
 
+export async function updateCustomVoiceCuePassRule(
+  id: string,
+  playOnPass: LastBarCuePassRule
+): Promise<CustomVoiceCue | null> {
+  const existing = await getCustomVoiceCue(id);
+  if (!existing) return null;
+  const updated: CustomVoiceCue = { ...existing, playOnPass };
+  await saveCustomVoiceCue(updated);
+  return updated;
+}
+
 export async function deleteCustomVoiceCue(id: string): Promise<void> {
   memoryFallback.delete(id);
   try {
@@ -250,6 +261,7 @@ export async function exportCustomVoiceCuesAsBase64(): Promise<SerializedVoiceCu
     audioBase64: arrayBufferToBase64(cue.audioData),
     durationMs: cue.durationMs,
     createdAt: cue.createdAt,
+    ...(cue.playOnPass !== undefined ? { playOnPass: cue.playOnPass } : {}),
   }));
 }
 
@@ -268,6 +280,7 @@ export async function importCustomVoiceCuesFromBase64(items: SerializedVoiceCue[
         audioData,
         durationMs: item.durationMs || 1000,
         createdAt: item.createdAt || Date.now(),
+        ...(item.playOnPass !== undefined ? { playOnPass: item.playOnPass } : {}),
       };
       await saveCustomVoiceCue(cue);
       count += 1;

@@ -11,6 +11,7 @@ import type {
   DrumLayerEntry,
   DrumPatternId,
   FxTypeId,
+  LastBarCuePassRule,
   MetronomeSettings,
   PadLayerEntry,
   PadPresetId,
@@ -39,8 +40,9 @@ import {
   hasBeatSplits,
   isBarInSectionLayerRange,
   shouldTriggerBarVoiceCueAndCount,
+  shouldTriggerCustomVoiceCue,
   shouldTriggerDrumFill,
-  shouldTriggerRepeatVoiceCue,
+  shouldTriggerSectionVoiceCue,
 } from '../utils/chords';
 import {
   getCustomVoiceCue,
@@ -3400,12 +3402,6 @@ export async function exportProjectAudio(options: {
         const url = resolveBundledCueUrl(step.bar.cue);
         if (url) neededUrls.add(url);
       }
-      if (step.lastBarRepeatCustomCueId) {
-        neededCustomIds.add(step.lastBarRepeatCustomCueId);
-      } else if (step.lastBarRepeatCue) {
-        const url = resolveBundledCueUrl(step.lastBarRepeatCue);
-        if (url) neededUrls.add(url);
-      }
 
       if (step.bar.voiceCountLocked) {
         const pattern = (step.bar.countingSystem || '1 1 1 1')
@@ -3426,6 +3422,7 @@ export async function exportProjectAudio(options: {
   const decodeCtx = new OfflineAudioContext(2, 1, sampleRate);
   const urlBuffers = new Map<string, AudioBuffer>();
   const customBuffers = new Map<string, AudioBuffer>();
+  const customPassRules = new Map<string, LastBarCuePassRule>();
 
   const totalAssets = neededUrls.size + neededCustomIds.size;
   let loaded = 0;
@@ -3458,6 +3455,9 @@ export async function exportProjectAudio(options: {
       if (cue) {
         const decoded = await decodeCtx.decodeAudioData(cue.audioData.slice(0));
         customBuffers.set(cueId, decoded);
+        if (cue.playOnPass !== undefined) {
+          customPassRules.set(cueId, cue.playOnPass);
+        }
       }
     } catch {
       // Skip unreadable custom cue
@@ -3689,23 +3689,17 @@ export async function exportProjectAudio(options: {
             }
 
             const allowLastBarVoice = shouldTriggerBarVoiceCueAndCount(ev.step);
-            const allowRepeatCue = shouldTriggerRepeatVoiceCue(ev.step);
+            const allowSectionVoiceCue = shouldTriggerSectionVoiceCue(ev.step);
 
-            if (ev.beatNum === 1) {
-              if (allowRepeatCue) {
-                if (ev.step.lastBarRepeatCustomCueId) {
-                  scheduleRawVoiceBuffer(customBuffers.get(ev.step.lastBarRepeatCustomCueId), ev.time);
-                } else if (ev.step.lastBarRepeatCue) {
-                  const url = resolveBundledCueUrl(ev.step.lastBarRepeatCue);
-                  if (url) scheduleRawVoiceBuffer(urlBuffers.get(url), ev.time);
-                }
-              } else if (allowLastBarVoice) {
-                if (ev.step.bar.customCueId) {
+            if (ev.beatNum === 1 && allowSectionVoiceCue) {
+              if (ev.step.bar.customCueId) {
+                const fallbackRule = customPassRules.get(ev.step.bar.customCueId);
+                if (shouldTriggerCustomVoiceCue(ev.step, fallbackRule)) {
                   scheduleRawVoiceBuffer(customBuffers.get(ev.step.bar.customCueId), ev.time);
-                } else if (ev.step.bar.cue) {
-                  const url = resolveBundledCueUrl(ev.step.bar.cue);
-                  if (url) scheduleRawVoiceBuffer(urlBuffers.get(url), ev.time);
                 }
+              } else if (ev.step.bar.cue) {
+                const url = resolveBundledCueUrl(ev.step.bar.cue);
+                if (url) scheduleRawVoiceBuffer(urlBuffers.get(url), ev.time);
               }
             }
 

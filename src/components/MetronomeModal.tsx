@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { Headphones, X } from 'lucide-react';
-import type { BalanceSide, BeatUnit, CustomVoiceCue, MetronomeSettings } from '../types';
+import type {
+  BalanceSide,
+  BeatUnit,
+  CustomVoiceCue,
+  LastBarCuePassRule,
+  MetronomeSettings,
+} from '../types';
 import { BUNDLED_VOICE_CUES } from '../utils/voiceCues';
 import { CuePointLibrary } from './CuePointLibrary';
 
@@ -13,6 +19,7 @@ interface MetronomeModalProps {
   onUpdateSongTempo: (bpm: number) => void;
   onTestVoice: (cueUrl: string) => void;
   onPreviewCustomCue: (cue: CustomVoiceCue) => void;
+  onCustomCuePassRuleChanged?: (cue: CustomVoiceCue, playOnPass: LastBarCuePassRule) => void;
   onCacheInvalidate: (cueId: string) => void;
   onClose: () => void;
 }
@@ -34,6 +41,7 @@ export const MetronomeModal: React.FC<MetronomeModalProps> = ({
   onUpdateSongTempo,
   onTestVoice,
   onPreviewCustomCue,
+  onCustomCuePassRuleChanged,
   onCacheInvalidate,
   onClose,
 }) => {
@@ -195,6 +203,7 @@ export const MetronomeModal: React.FC<MetronomeModalProps> = ({
                 libraryVersion={libraryVersion}
                 onPreviewBundledCue={onTestVoice}
                 onPreviewCustomCue={onPreviewCustomCue}
+                onCustomCuePassRuleChanged={onCustomCuePassRuleChanged}
                 onCacheInvalidate={onCacheInvalidate}
               />
             </div>

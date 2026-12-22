@@ -1,6 +1,7 @@
 import type {
   BarMeter,
   CustomVoiceCue,
+  LastBarCuePassRule,
   MetronomeSettings,
   SectionArpConfig,
   SectionDrumsConfig,
@@ -12,7 +13,8 @@ import type {
 import {
   hasBeatSplits,
   shouldTriggerBarVoiceCueAndCount,
-  shouldTriggerRepeatVoiceCue,
+  shouldTriggerCustomVoiceCue,
+  shouldTriggerSectionVoiceCue,
 } from '../utils/chords';
 import {
   BUNDLED_COUNT_CUES,
@@ -150,6 +152,7 @@ export class ChordbookAudioEngine {
   private bundledBufferCache = new Map<string, AudioBuffer>();
   private bundledLoadPromises = new Map<string, Promise<AudioBuffer | null>>();
   private customBufferCache = new Map<string, AudioBuffer>();
+  private customCuePassRuleCache = new Map<string, LastBarCuePassRule>();
   private activeVoiceSources = new Set<AudioBufferSourceNode>();
   private activeCueWordSource: AudioBufferSourceNode | null = null;
 
@@ -385,6 +388,11 @@ export class ChordbookAudioEngine {
     try {
       const cue = await getCustomVoiceCue(cueId);
       if (!cue) return null;
+      if (cue.playOnPass !== undefined) {
+        this.customCuePassRuleCache.set(cueId, cue.playOnPass);
+      } else {
+        this.customCuePassRuleCache.delete(cueId);
+      }
       const ctx = this.ensureContext();
       const decoded = await ctx.decodeAudioData(cue.audioData.slice(0));
       this.customBufferCache.set(cueId, decoded);
@@ -394,8 +402,17 @@ export class ChordbookAudioEngine {
     }
   }
 
+  public setCustomCuePassRuleCache(cueId: string, rule?: LastBarCuePassRule): void {
+    if (rule !== undefined) {
+      this.customCuePassRuleCache.set(cueId, rule);
+    } else {
+      this.customCuePassRuleCache.delete(cueId);
+    }
+  }
+
   public invalidateCustomCueCache(cueId: string): void {
     this.customBufferCache.delete(cueId);
+    this.customCuePassRuleCache.delete(cueId);
   }
 
   public preloadAllBundledCues(): void {
@@ -576,9 +593,6 @@ export class ChordbookAudioEngine {
     for (const step of this.timeline) {
       if (step?.bar?.customCueId) {
         void this.loadCustomCueBuffer(step.bar.customCueId);
-      }
-      if (step?.lastBarRepeatCustomCueId) {
-        void this.loadCustomCueBuffer(step.lastBarRepeatCustomCueId);
       }
     }
 
@@ -936,20 +950,16 @@ export class ChordbookAudioEngine {
       }
 
       const allowLastBarVoice = shouldTriggerBarVoiceCueAndCount(currentStep);
-      const allowRepeatCue = shouldTriggerRepeatVoiceCue(currentStep);
+      const allowSectionVoiceCue = shouldTriggerSectionVoiceCue(currentStep);
 
-      if (beatNum === 1) {
-        if (allowRepeatCue) {
-          this.scheduleVoiceCue(
-            scheduledTime,
-            currentStep.lastBarRepeatCue,
-            currentStep.lastBarRepeatCustomCueId
-          );
-        } else if (
-          allowLastBarVoice &&
-          (currentStep.bar?.cue || currentStep.bar?.customCueId)
-        ) {
-          this.scheduleVoiceCue(scheduledTime, currentStep.bar.cue, currentStep.bar.customCueId);
+      if (beatNum === 1 && allowSectionVoiceCue) {
+        if (currentStep.bar?.customCueId) {
+          const fallbackRule = this.customCuePassRuleCache.get(currentStep.bar.customCueId);
+          if (shouldTriggerCustomVoiceCue(currentStep, fallbackRule)) {
+            this.scheduleVoiceCue(scheduledTime, currentStep.bar.cue, currentStep.bar.customCueId);
+          }
+        } else if (currentStep.bar?.cue) {
+          this.scheduleVoiceCue(scheduledTime, currentStep.bar.cue, undefined);
         }
       }
 

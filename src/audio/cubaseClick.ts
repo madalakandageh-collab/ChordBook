@@ -3,6 +3,7 @@ import type {
   BalanceSide,
   BeatUnit,
   ExportAudioMixMode,
+  LastBarCuePassRule,
   MetronomeSettings,
   Song,
   TimelineBar,
@@ -12,7 +13,8 @@ import {
   chordToMidiNotes,
   hasBeatSplits,
   shouldTriggerBarVoiceCueAndCount,
-  shouldTriggerRepeatVoiceCue,
+  shouldTriggerCustomVoiceCue,
+  shouldTriggerSectionVoiceCue,
 } from '../utils/chords';
 import {
   getCustomVoiceCue,
@@ -317,12 +319,6 @@ export async function renderSongAudioOffline(options: {
       const url = resolveBundledCueUrl(step.bar.cue);
       if (url) neededUrls.add(url);
     }
-    if (step.lastBarRepeatCustomCueId) {
-      neededCustomIds.add(step.lastBarRepeatCustomCueId);
-    } else if (step.lastBarRepeatCue) {
-      const url = resolveBundledCueUrl(step.lastBarRepeatCue);
-      if (url) neededUrls.add(url);
-    }
 
     if (step.bar.voiceCountLocked) {
       const pattern = (step.bar.countingSystem || '1 1 1 1')
@@ -343,6 +339,7 @@ export async function renderSongAudioOffline(options: {
   const decodeCtx = new OfflineAudioContext(2, 1, sampleRate);
   const urlBuffers = new Map<string, AudioBuffer>();
   const customBuffers = new Map<string, AudioBuffer>();
+  const customPassRules = new Map<string, LastBarCuePassRule>();
 
   const totalAssets = neededUrls.size + neededCustomIds.size;
   let loadedAssets = 0;
@@ -375,6 +372,9 @@ export async function renderSongAudioOffline(options: {
       if (cue) {
         const decoded = await decodeCtx.decodeAudioData(cue.audioData.slice(0));
         customBuffers.set(cueId, decoded);
+        if (cue.playOnPass !== undefined) {
+          customPassRules.set(cueId, cue.playOnPass);
+        }
       }
     } catch {
       // Skip unreadable custom cue
@@ -480,24 +480,18 @@ export async function renderSongAudioOffline(options: {
     }
 
     const allowLastBarVoice = shouldTriggerBarVoiceCueAndCount(ev.step);
-    const allowRepeatCue = shouldTriggerRepeatVoiceCue(ev.step);
+    const allowSectionVoiceCue = shouldTriggerSectionVoiceCue(ev.step);
 
-    // 2. Bar beat 1 voice cue (repeat-only cue takes priority on repeat pass to prevent overlap)
-    if (ev.beatNum === 1) {
-      if (allowRepeatCue) {
-        if (ev.step.lastBarRepeatCustomCueId) {
-          scheduleVoiceBuffer(customBuffers.get(ev.step.lastBarRepeatCustomCueId), ev.time);
-        } else if (ev.step.lastBarRepeatCue) {
-          const url = resolveBundledCueUrl(ev.step.lastBarRepeatCue);
-          if (url) scheduleVoiceBuffer(urlBuffers.get(url), ev.time);
-        }
-      } else if (allowLastBarVoice) {
-        if (ev.step?.bar?.customCueId) {
+    // 2. Bar beat 1 voice cue strictly follows section voiceCuePassRule during repeats
+    if (ev.beatNum === 1 && allowSectionVoiceCue) {
+      if (ev.step?.bar?.customCueId) {
+        const fallbackRule = customPassRules.get(ev.step.bar.customCueId);
+        if (shouldTriggerCustomVoiceCue(ev.step, fallbackRule)) {
           scheduleVoiceBuffer(customBuffers.get(ev.step.bar.customCueId), ev.time);
-        } else if (ev.step?.bar?.cue) {
-          const url = resolveBundledCueUrl(ev.step.bar.cue);
-          if (url) scheduleVoiceBuffer(urlBuffers.get(url), ev.time);
         }
+      } else if (ev.step?.bar?.cue) {
+        const url = resolveBundledCueUrl(ev.step.bar.cue);
+        if (url) scheduleVoiceBuffer(urlBuffers.get(url), ev.time);
       }
     }
 

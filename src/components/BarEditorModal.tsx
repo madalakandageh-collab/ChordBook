@@ -7,7 +7,7 @@ import {
   hasBeatSplits,
   parseMeterBeats,
 } from '../utils/chords';
-import { BUNDLED_VOICE_CUES } from '../utils/voiceCues';
+import { BUNDLED_VOICE_CUES, updateCustomVoiceCuePassRule } from '../utils/voiceCues';
 import { CuePointLibrary } from './CuePointLibrary';
 import { ChordDisplay } from './ChordDisplay';
 
@@ -24,18 +24,17 @@ interface BarEditorModalProps {
   sectionRepeat?: boolean;
   sectionRepeatCount?: number;
   sectionLastBarCuePassRule?: LastBarCuePassRule;
-  sectionLastBarRepeatCue?: string;
-  sectionLastBarRepeatCustomCueId?: string;
+  sectionVoiceCuePassRule?: LastBarCuePassRule;
   isLastBarInSection?: boolean;
   onUpdateSectionRepeat?: (patch: {
     lastBarCuePassRule?: LastBarCuePassRule;
-    lastBarRepeatCue?: string;
-    lastBarRepeatCustomCueId?: string;
+    voiceCuePassRule?: LastBarCuePassRule;
   }) => void;
   onUpdateBar: (updated: Bar) => void;
   onRemoveBar: () => void;
   onPreviewBundledCue: (url: string) => void;
   onPreviewCustomCue: (cue: CustomVoiceCue) => void;
+  onCustomCuePassRuleChanged?: (cue: CustomVoiceCue, playOnPass: LastBarCuePassRule) => void;
   onCacheInvalidate: (cueId: string) => void;
   onClose: () => void;
 }
@@ -110,13 +109,14 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
   sectionRepeat,
   sectionRepeatCount = 2,
   sectionLastBarCuePassRule = 'all',
-  sectionLastBarRepeatCue = '',
+  sectionVoiceCuePassRule = 'all',
   isLastBarInSection,
   onUpdateSectionRepeat,
   onUpdateBar,
   onRemoveBar,
   onPreviewBundledCue,
   onPreviewCustomCue,
+  onCustomCuePassRuleChanged,
   onCacheInvalidate,
   onClose,
 }) => {
@@ -484,7 +484,14 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                   {bar.cue && (
                     <button
                       type="button"
-                      onClick={() => onUpdateBar({ ...bar, cue: undefined, customCueId: undefined })}
+                      onClick={() =>
+                        onUpdateBar({
+                          ...bar,
+                          cue: undefined,
+                          customCueId: undefined,
+                          customCuePassRule: undefined,
+                        })
+                      }
                       className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                       Clear cue
@@ -500,6 +507,7 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                       ...bar,
                       cue: e.target.value || undefined,
                       customCueId: undefined,
+                      customCuePassRule: undefined,
                     })
                   }
                   placeholder="Select a studio voice cue or record/import your own"
@@ -515,9 +523,19 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                         type="button"
                         onClick={() => {
                           if (active) {
-                            onUpdateBar({ ...bar, cue: undefined, customCueId: undefined });
+                            onUpdateBar({
+                              ...bar,
+                              cue: undefined,
+                              customCueId: undefined,
+                              customCuePassRule: undefined,
+                            });
                           } else {
-                            onUpdateBar({ ...bar, cue: cueItem.label, customCueId: undefined });
+                            onUpdateBar({
+                              ...bar,
+                              cue: cueItem.label,
+                              customCueId: undefined,
+                              customCuePassRule: undefined,
+                            });
                             onPreviewBundledCue(cueItem.url);
                           }
                         }}
@@ -534,13 +552,71 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                   })}
                 </div>
 
+                {/* Assigned Custom Voice Cue Repeat Pass Setting (does NOT affect regular beat count) */}
+                {bar.customCueId && (
+                  <div className="rounded-2xl bg-[var(--accent-amber-tint)]/60 border border-[#E5A958]/50 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium tracking-[0.14em] text-[var(--accent-amber-text)] uppercase">
+                        Custom Voice Cue · Play on Pass
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                        &ldquo;{bar.cue || 'Custom Cue'}&rdquo; only — standard beat count is unaffected
+                      </p>
+                    </div>
+                    <select
+                      aria-label="Custom Voice Cue Play on Pass"
+                      value={
+                        bar.customCuePassRule === 'first'
+                          ? '1'
+                          : typeof bar.customCuePassRule === 'number'
+                          ? String(bar.customCuePassRule)
+                          : bar.customCuePassRule ?? 'all'
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const nextRule: LastBarCuePassRule =
+                          val === 'all' || val === 'first' || val === 'last'
+                            ? val
+                            : Number(val);
+                        onUpdateBar({ ...bar, customCuePassRule: nextRule });
+                        if (bar.customCueId) {
+                          const targetId = bar.customCueId;
+                          void updateCustomVoiceCuePassRule(targetId, nextRule).then((updated) => {
+                            if (updated) {
+                              onCustomCuePassRuleChanged?.(updated, nextRule);
+                            }
+                          });
+                        }
+                      }}
+                      className="h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[#E5A958]/60 text-xs font-semibold text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none shrink-0"
+                    >
+                      <option value="all">All Passes</option>
+                      {Array.from(
+                        { length: Math.max(4, sectionRepeatCount) },
+                        (_, i) => i + 1
+                      ).map((passNum) => (
+                        <option key={passNum} value={String(passNum)}>
+                          {formatPassOrdinal(passNum)} Pass
+                        </option>
+                      ))}
+                      <option value="last">Last Pass</option>
+                    </select>
+                  </div>
+                )}
+
                 <CuePointLibrary
                   mode="bar-editor"
                   libraryVersion={libraryVersion}
+                  maxPassOption={Math.max(4, sectionRepeatCount)}
                   selectedCustomCueId={bar.customCueId}
                   selectedBundledCueLabel={bar.cue}
                   onSelectBundledCue={(label, url) => {
-                    onUpdateBar({ ...bar, cue: label, customCueId: undefined });
+                    onUpdateBar({
+                      ...bar,
+                      cue: label,
+                      customCueId: undefined,
+                      customCuePassRule: undefined,
+                    });
                     onPreviewBundledCue(url);
                   }}
                   onSelectCustomCue={(customCue) => {
@@ -548,10 +624,17 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                       ...bar,
                       cue: customCue.name,
                       customCueId: customCue.id,
+                      customCuePassRule: customCue.playOnPass ?? 'all',
                     });
                   }}
                   onPreviewBundledCue={onPreviewBundledCue}
                   onPreviewCustomCue={onPreviewCustomCue}
+                  onCustomCuePassRuleChanged={(updated, playOnPass) => {
+                    if (bar.customCueId === updated.id) {
+                      onUpdateBar({ ...bar, customCuePassRule: playOnPass });
+                    }
+                    onCustomCuePassRuleChanged?.(updated, playOnPass);
+                  }}
                   onCustomCueRenamed={(renamed) => {
                     if (bar.customCueId === renamed.id) {
                       onUpdateBar({ ...bar, cue: renamed.name });
@@ -559,7 +642,12 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
                   }}
                   onCustomCueDeleted={(deletedId) => {
                     if (bar.customCueId === deletedId) {
-                      onUpdateBar({ ...bar, cue: undefined, customCueId: undefined });
+                      onUpdateBar({
+                        ...bar,
+                        cue: undefined,
+                        customCueId: undefined,
+                        customCuePassRule: undefined,
+                      });
                     }
                   }}
                   onCacheInvalidate={onCacheInvalidate}
@@ -665,49 +753,52 @@ export const BarEditorModal: React.FC<BarEditorModalProps> = ({
 
                   <div className="pt-2.5 mt-2 border-t border-[var(--border-subtle)] space-y-1.5">
                     <label
-                      htmlFor="bar-editor-repeat-voice-cue"
+                      htmlFor="bar-editor-voice-cue-pass"
                       className="text-[11px] font-medium tracking-[0.14em] text-[var(--accent-amber-text)] uppercase block"
                     >
-                      Repeat Voice Cue (English)
+                      Voice Cue Pass
                     </label>
                     <p className="text-[11px] text-[var(--text-muted)]">
-                      Stays silent on the 1st pass and triggers on the repeat pass in sync with beat 1:
+                      Choose which pass triggers this section&apos;s assigned Voice Cue during repeats:
                     </p>
-                    <div className="flex items-center gap-2">
-                      <select
-                        id="bar-editor-repeat-voice-cue"
-                        value={sectionLastBarRepeatCue}
-                        onChange={(e) =>
-                          onUpdateSectionRepeat({
-                            lastBarRepeatCue: e.target.value,
-                            lastBarRepeatCustomCueId: undefined,
-                          })
-                        }
-                        className="flex-1 h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none"
-                      >
-                        <option value="">None (silent)</option>
-                        {BUNDLED_VOICE_CUES.map((cueItem) => (
-                          <option key={cueItem.url} value={cueItem.label}>
-                            {cueItem.label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={!sectionLastBarRepeatCue}
-                        onClick={() => {
-                          const matched = BUNDLED_VOICE_CUES.find(
-                            (c) => c.label === sectionLastBarRepeatCue
-                          );
-                          if (matched) onPreviewBundledCue(matched.url);
-                        }}
-                        aria-label="Preview repeat voice cue"
-                        className="h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--accent-amber-text)] inline-flex items-center gap-1.5 hover:border-[#E5A958] disabled:opacity-40 transition shrink-0"
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        <span>Preview</span>
-                      </button>
-                    </div>
+                    <select
+                      id="bar-editor-voice-cue-pass"
+                      value={
+                        sectionVoiceCuePassRule === 'all'
+                          ? 'all'
+                          : sectionVoiceCuePassRule === 'first' || sectionVoiceCuePassRule === 1
+                          ? 'first'
+                          : sectionVoiceCuePassRule === 'last' ||
+                            sectionVoiceCuePassRule === Math.max(2, sectionRepeatCount)
+                          ? 'last'
+                          : String(sectionVoiceCuePassRule)
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const nextRule: LastBarCuePassRule =
+                          val === 'all' || val === 'first' || val === 'last' ? val : Number(val);
+                        onUpdateSectionRepeat({
+                          voiceCuePassRule: nextRule,
+                        });
+                      }}
+                      className="w-full h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none"
+                    >
+                      <option value="all">All times</option>
+                      <option value="first">1st pass only</option>
+                      {Math.max(2, sectionRepeatCount) > 2 &&
+                        Array.from({ length: Math.max(2, sectionRepeatCount) }, (_, i) => i + 1)
+                          .filter((p) => p > 1 && p < Math.max(2, sectionRepeatCount))
+                          .map((passNum) => (
+                            <option key={passNum} value={String(passNum)}>
+                              Pass {passNum}
+                            </option>
+                          ))}
+                      <option value="last">
+                        {Math.max(2, sectionRepeatCount) === 2
+                          ? '2nd pass (Repeat)'
+                          : `Final pass (Pass ${Math.max(2, sectionRepeatCount)})`}
+                      </option>
+                    </select>
                   </div>
                 </div>
               )}

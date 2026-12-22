@@ -10,7 +10,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { CustomVoiceCue } from '../types';
+import type { CustomVoiceCue, LastBarCuePassRule } from '../types';
 import {
   BUNDLED_COUNT_CUES,
   BUNDLED_VOICE_CUES,
@@ -19,12 +19,15 @@ import {
   listCustomVoiceCues,
   renameCustomVoiceCue,
   saveCustomVoiceCue,
+  updateCustomVoiceCuePassRule,
 } from '../utils/voiceCues';
+import { formatPassOrdinal } from '../utils/chords';
 
 interface CuePointLibraryProps {
   mode: 'bar-editor' | 'mixer';
   selectedCustomCueId?: string;
   selectedBundledCueLabel?: string;
+  maxPassOption?: number;
   libraryVersion?: number;
   onSelectCustomCue?: (cue: CustomVoiceCue) => void;
   onSelectBundledCue?: (label: string, url: string) => void;
@@ -32,6 +35,7 @@ interface CuePointLibraryProps {
   onPreviewCustomCue: (cue: CustomVoiceCue) => void;
   onCustomCueDeleted?: (cueId: string) => void;
   onCustomCueRenamed?: (cue: CustomVoiceCue) => void;
+  onCustomCuePassRuleChanged?: (cue: CustomVoiceCue, playOnPass: LastBarCuePassRule) => void;
   onCacheInvalidate?: (cueId: string) => void;
 }
 
@@ -39,6 +43,7 @@ export const CuePointLibrary: React.FC<CuePointLibraryProps> = ({
   mode,
   selectedCustomCueId,
   selectedBundledCueLabel,
+  maxPassOption = 4,
   libraryVersion = 0,
   onSelectCustomCue,
   onSelectBundledCue,
@@ -46,6 +51,7 @@ export const CuePointLibrary: React.FC<CuePointLibraryProps> = ({
   onPreviewCustomCue,
   onCustomCueDeleted,
   onCustomCueRenamed,
+  onCustomCuePassRuleChanged,
   onCacheInvalidate,
 }) => {
   const [customCues, setCustomCues] = useState<CustomVoiceCue[]>([]);
@@ -212,116 +218,170 @@ export const CuePointLibrary: React.FC<CuePointLibraryProps> = ({
     await refreshCues();
   };
 
+  const handleChangePassRule = async (cue: CustomVoiceCue, rawValue: string) => {
+    const nextRule: LastBarCuePassRule =
+      rawValue === 'all' || rawValue === 'first' || rawValue === 'last'
+        ? rawValue
+        : Number(rawValue);
+    const updated = await updateCustomVoiceCuePassRule(cue.id, nextRule);
+    if (updated) {
+      setCustomCues((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      onCustomCuePassRuleChanged?.(updated, nextRule);
+    } else {
+      const localUpdated: CustomVoiceCue = { ...cue, playOnPass: nextRule };
+      setCustomCues((prev) => prev.map((c) => (c.id === cue.id ? localUpdated : c)));
+      onCustomCuePassRuleChanged?.(localUpdated, nextRule);
+    }
+  };
+
+  const passNumbers = Array.from({ length: Math.max(4, maxPassOption) }, (_, i) => i + 1);
+
   const recordedCues = customCues.filter((c) => c.source !== 'imported');
   const importedCues = customCues.filter((c) => c.source === 'imported');
 
   const renderCustomCueRow = (cue: CustomVoiceCue) => {
     const isSelected = selectedCustomCueId === cue.id;
     const isRenaming = renamingId === cue.id;
+    const ruleVal = cue.playOnPass ?? 'all';
+    const selectValue =
+      ruleVal === 'first'
+        ? '1'
+        : typeof ruleVal === 'number'
+        ? String(ruleVal)
+        : ruleVal;
 
     return (
       <div
         key={cue.id}
-        className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 transition ${
+        className={`rounded-xl border px-3 py-2 flex flex-col gap-2 transition ${
           isSelected
             ? 'bg-[var(--accent-amber-tint)] border-[#E5A958]'
             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
         }`}
       >
-        {isRenaming ? (
-          <div className="flex-1 flex items-center gap-1.5 min-w-0">
-            <input
-              type="text"
-              autoFocus
-              value={renameDraft}
-              onChange={(e) => setRenameDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleSaveRename(cue.id);
-                } else if (e.key === 'Escape') {
-                  setRenamingId(null);
-                }
-              }}
-              className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-recessed)] border border-[#E5A958] text-xs text-[var(--text-primary)] focus:outline-none min-w-0"
-            />
-            <button
-              type="button"
-              onClick={() => void handleSaveRename(cue.id)}
-              aria-label="Confirm rename"
-              className="w-7 h-7 rounded-full bg-[#E5A958] text-[#121212] flex items-center justify-center shrink-0"
-            >
-              <Check className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setRenamingId(null)}
-              aria-label="Cancel rename"
-              className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              if (onSelectCustomCue) {
-                onSelectCustomCue(cue);
-              } else {
-                onPreviewCustomCue(cue);
-              }
-            }}
-            className="flex-1 min-w-0 text-left"
-          >
-            <div className="flex items-center gap-2">
-              <p
-                className={`text-xs font-semibold truncate ${
-                  isSelected ? 'text-[var(--accent-amber-text)]' : 'text-[var(--text-primary)]'
-                }`}
+        <div className="flex items-center justify-between gap-2">
+          {isRenaming ? (
+            <div className="flex-1 flex items-center gap-1.5 min-w-0">
+              <input
+                type="text"
+                autoFocus
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSaveRename(cue.id);
+                  } else if (e.key === 'Escape') {
+                    setRenamingId(null);
+                  }
+                }}
+                className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-recessed)] border border-[#E5A958] text-xs text-[var(--text-primary)] focus:outline-none min-w-0"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveRename(cue.id)}
+                aria-label="Confirm rename"
+                className="w-7 h-7 rounded-full bg-[#E5A958] text-[#121212] flex items-center justify-center shrink-0"
               >
-                {cue.name}
-              </p>
-              <span className="text-[10px] text-[var(--text-muted)] shrink-0">
-                {cue.source === 'imported' ? 'Imported' : 'Recorded'}
-              </span>
+                <Check className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setRenamingId(null)}
+                aria-label="Cancel rename"
+                className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
-            <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
-              {(cue.durationMs / 1000).toFixed(1)}s ·{' '}
-              {onSelectCustomCue ? 'tap to assign' : 'tap to preview'}
-            </p>
-          </button>
-        )}
-
-        {!isRenaming && (
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => onPreviewCustomCue(cue)}
-              aria-label={`Preview ${cue.name}`}
-              className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-amber-text)] flex items-center justify-center"
-            >
-              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-            </button>
+          ) : (
             <button
               type="button"
               onClick={() => {
-                setRenamingId(cue.id);
-                setRenameDraft(cue.name);
+                if (onSelectCustomCue) {
+                  onSelectCustomCue(cue);
+                } else {
+                  onPreviewCustomCue(cue);
+                }
               }}
-              aria-label={`Rename ${cue.name}`}
-              className="w-8 h-8 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center"
+              className="flex-1 min-w-0 text-left"
             >
-              <Edit2 className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-2">
+                <p
+                  className={`text-xs font-semibold truncate ${
+                    isSelected ? 'text-[var(--accent-amber-text)]' : 'text-[var(--text-primary)]'
+                  }`}
+                >
+                  {cue.name}
+                </p>
+                <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                  {cue.source === 'imported' ? 'Imported' : 'Recorded'}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                {(cue.durationMs / 1000).toFixed(1)}s ·{' '}
+                {onSelectCustomCue ? 'tap to assign' : 'tap to preview'}
+              </p>
             </button>
-            <button
-              type="button"
-              onClick={() => void handleDelete(cue.id)}
-              aria-label={`Delete ${cue.name}`}
-              className="w-8 h-8 rounded-full hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-500 flex items-center justify-center"
+          )}
+
+          {!isRenaming && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onPreviewCustomCue(cue)}
+                aria-label={`Preview ${cue.name}`}
+                className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-amber-text)] flex items-center justify-center"
+              >
+                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRenamingId(cue.id);
+                  setRenameDraft(cue.name);
+                }}
+                aria-label={`Rename ${cue.name}`}
+                className="w-8 h-8 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDelete(cue.id)}
+                aria-label={`Delete ${cue.name}`}
+                className="w-8 h-8 rounded-full hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-500 flex items-center justify-center"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Per-Custom-Cue Repeat Pass Selector */}
+        {!isRenaming && (
+          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-subtle)]/70">
+            <label
+              htmlFor={`custom-cue-pass-${cue.id}`}
+              className="text-[10px] font-medium tracking-[0.12em] uppercase text-[var(--text-muted)] whitespace-nowrap"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+              Play on Pass
+            </label>
+            <select
+              id={`custom-cue-pass-${cue.id}`}
+              value={selectValue}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => void handleChangePassRule(cue, e.target.value)}
+              className="h-7 px-2 rounded-lg bg-[var(--bg-recessed)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] focus:border-[#E5A958] focus:outline-none"
+            >
+              <option value="all">All Passes</option>
+              {passNumbers.map((passNum) => (
+                <option key={passNum} value={String(passNum)}>
+                  {formatPassOrdinal(passNum)} Pass
+                </option>
+              ))}
+              <option value="last">Last Pass</option>
+            </select>
           </div>
         )}
       </div>

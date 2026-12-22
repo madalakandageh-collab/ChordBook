@@ -27,6 +27,7 @@ export interface Bar {
   beatUnit?: BeatUnit;
   cue?: string; // e.g. 'Intro', 'Chorus', 'Bridge'
   customCueId?: string; // ID of a user-recorded custom voice cue in IndexedDB
+  customCuePassRule?: LastBarCuePassRule; // 'all' | 'first' | 'last' | pass number (applies ONLY to custom voice cue audio)
   voiceCountLocked?: boolean;
   countingSystem?: string; // e.g. '1 1 1 1', '1 2 3 1', '1 2 1 2', or custom
   repeat?: number; // default 1
@@ -40,6 +41,7 @@ export interface CustomVoiceCue {
   audioData: ArrayBuffer;
   durationMs: number;
   createdAt: number;
+  playOnPass?: LastBarCuePassRule; // default 'all'
 }
 
 export interface SerializedVoiceCue {
@@ -50,6 +52,7 @@ export interface SerializedVoiceCue {
   audioBase64: string;
   durationMs: number;
   createdAt: number;
+  playOnPass?: LastBarCuePassRule;
 }
 
 export type LastBarCuePassRule = 'all' | 'first' | 'last' | number;
@@ -254,11 +257,12 @@ export interface Section {
   name: string;
   bars: Bar[];
   transpose?: number;
+  bpm?: number; // optional section-level tempo override applied to all bars in section
+  meter?: BarMeter; // optional section-level time signature override applied to all bars in section
   repeat?: boolean;
   repeatCount?: number; // default 2 when repeat is true
   lastBarCuePassRule?: LastBarCuePassRule; // default 'all'
-  lastBarRepeatCue?: string; // English voice cue triggered exclusively on section repeat
-  lastBarRepeatCustomCueId?: string;
+  voiceCuePassRule?: LastBarCuePassRule; // controls which pass(es) trigger this section's voice cues during repeats
   isReference?: boolean;
   referenceTargetId?: string;
   multiPad?: SectionMultiPadConfig;
@@ -354,8 +358,7 @@ export interface TimelineBar {
   sectionTotalPasses?: number;
   isLastBarOfSection?: boolean;
   lastBarCuePassRule?: LastBarCuePassRule;
-  lastBarRepeatCue?: string;
-  lastBarRepeatCustomCueId?: string;
+  voiceCuePassRule?: LastBarCuePassRule;
   sectionMultiPad?: SectionMultiPadConfig;
   sectionSynth?: SectionSynthConfig;
   sectionArp?: SectionArpConfig;

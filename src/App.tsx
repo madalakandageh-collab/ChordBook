@@ -996,20 +996,30 @@ export default function App() {
           }}
           onUpdateSectionRepeat={(sectionId, patch) => {
             if (isLocked) return;
-            const normalizedPatch = {
-              ...patch,
-              ...('lastBarRepeatCue' in patch
-                ? { lastBarRepeatCue: patch.lastBarRepeatCue || undefined }
-                : {}),
-              ...('lastBarRepeatCustomCueId' in patch
-                ? { lastBarRepeatCustomCueId: patch.lastBarRepeatCustomCueId || undefined }
-                : {}),
-            };
             updateActiveSong((s) => ({
               ...s,
               sections: (s.sections ?? []).map((sec) =>
-                sec.id === sectionId ? { ...sec, ...normalizedPatch } : sec
+                sec.id === sectionId ? { ...sec, ...patch } : sec
               ),
+            }));
+          }}
+          onUpdateSectionTempoMeter={(sectionId, patch) => {
+            if (isLocked) return;
+            updateActiveSong((s) => ({
+              ...s,
+              sections: (s.sections ?? []).map((sec) => {
+                if (sec.id !== sectionId) return sec;
+                return {
+                  ...sec,
+                  bpm: patch.bpm,
+                  meter: patch.meter,
+                  bars: (sec.bars ?? []).map((b) => ({
+                    ...b,
+                    tempo: undefined,
+                    meter: undefined,
+                  })),
+                };
+              }),
             }));
           }}
           onMoveSection={(index, direction) => {
@@ -1284,36 +1294,25 @@ export default function App() {
           bar={editingBar}
           barNumber={editingBarNumber}
           sectionName={editingSection.name}
-          songBpm={activeSong.bpm}
-          songTimeSignature={activeSong.timeSignature}
+          songBpm={editingSection.bpm ?? activeSong.bpm}
+          songTimeSignature={editingSection.meter ?? activeSong.timeSignature}
           mode={barEditorMode}
           libraryVersion={cueLibraryVersion}
           sectionRepeat={Boolean(editingSection.repeat)}
           sectionRepeatCount={editingSection.repeatCount ?? 2}
           sectionLastBarCuePassRule={editingSection.lastBarCuePassRule ?? 'all'}
-          sectionLastBarRepeatCue={editingSection.lastBarRepeatCue ?? ''}
-          sectionLastBarRepeatCustomCueId={editingSection.lastBarRepeatCustomCueId}
+          sectionVoiceCuePassRule={editingSection.voiceCuePassRule ?? 'all'}
           isLastBarInSection={
             editingSection.bars?.[editingSection.bars.length - 1]?.id === editingBar.id
           }
           onUpdateSectionRepeat={(patch: {
             lastBarCuePassRule?: LastBarCuePassRule;
-            lastBarRepeatCue?: string;
-            lastBarRepeatCustomCueId?: string;
+            voiceCuePassRule?: LastBarCuePassRule;
           }) => {
-            const normalizedPatch = {
-              ...patch,
-              ...('lastBarRepeatCue' in patch
-                ? { lastBarRepeatCue: patch.lastBarRepeatCue || undefined }
-                : {}),
-              ...('lastBarRepeatCustomCueId' in patch
-                ? { lastBarRepeatCustomCueId: patch.lastBarRepeatCustomCueId || undefined }
-                : {}),
-            };
             updateActiveSong((s) => ({
               ...s,
               sections: (s.sections ?? []).map((sec) =>
-                sec.id === editingBarTarget.sectionId ? { ...sec, ...normalizedPatch } : sec
+                sec.id === editingBarTarget.sectionId ? { ...sec, ...patch } : sec
               ),
             }));
           }}
@@ -1352,6 +1351,19 @@ export default function App() {
           onPreviewCustomCue={(cue) => {
             void audioEngineRef.current?.playCustomCue(cue);
           }}
+          onCustomCuePassRuleChanged={(cue, playOnPass) => {
+            audioEngineRef.current?.setCustomCuePassRuleCache(cue.id, playOnPass);
+            setCueLibraryVersion((v) => v + 1);
+            updateActiveSong((s) => ({
+              ...s,
+              sections: (s.sections ?? []).map((sec) => ({
+                ...sec,
+                bars: (sec.bars ?? []).map((b) =>
+                  b.customCueId === cue.id ? { ...b, customCuePassRule: playOnPass } : b
+                ),
+              })),
+            }));
+          }}
           onCacheInvalidate={(cueId) => {
             audioEngineRef.current?.invalidateCustomCueCache(cueId);
             setCueLibraryVersion((v) => v + 1);
@@ -1376,6 +1388,19 @@ export default function App() {
           }}
           onPreviewCustomCue={(cue) => {
             void audioEngineRef.current?.playCustomCue(cue);
+          }}
+          onCustomCuePassRuleChanged={(cue, playOnPass) => {
+            audioEngineRef.current?.setCustomCuePassRuleCache(cue.id, playOnPass);
+            setCueLibraryVersion((v) => v + 1);
+            updateActiveSong((s) => ({
+              ...s,
+              sections: (s.sections ?? []).map((sec) => ({
+                ...sec,
+                bars: (sec.bars ?? []).map((b) =>
+                  b.customCueId === cue.id ? { ...b, customCuePassRule: playOnPass } : b
+                ),
+              })),
+            }));
           }}
           onCacheInvalidate={(cueId) => {
             audioEngineRef.current?.invalidateCustomCueCache(cueId);

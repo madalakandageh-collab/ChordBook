@@ -214,19 +214,60 @@ export function shouldTriggerBarVoiceCueAndCount(step: TimelineBar | null | unde
 }
 
 /**
- * Repeat-only voice cue trigger: stays silent during the 1st pass and triggers
- * exclusively on a repeat pass matching the section's lastBarCuePassRule.
+ * Controls WHEN a section's assigned Voice Cue triggers during repeats.
+ * Checks currentPass (1..repeatCount) strictly against voiceCuePassRule.
  */
-export function shouldTriggerRepeatVoiceCue(step: TimelineBar | null | undefined): boolean {
-  if (!step) return false;
-  if (!step.isLastBarOfSection || (step.sectionTotalPasses ?? 1) <= 1) {
-    return false;
+export function shouldTriggerSectionVoiceCue(step: TimelineBar | null | undefined): boolean {
+  if (!step) return true;
+  const totalPasses = step.sectionTotalPasses ?? 1;
+  if (totalPasses <= 1) return true;
+  const currentPass = step.sectionPass ?? 1;
+  const rule = step.voiceCuePassRule;
+  if (rule === undefined) {
+    return shouldTriggerBarVoiceCueAndCount(step);
   }
-  const hasCue = Boolean(step.lastBarRepeatCue || step.lastBarRepeatCustomCueId);
-  if (!hasCue) return false;
-  const pass = step.sectionPass ?? 1;
-  if (pass <= 1) return false;
-  return shouldTriggerBarVoiceCueAndCount(step);
+  if (rule === 'all') return true;
+  if (rule === 'first') return currentPass === 1;
+  if (rule === 'last') return currentPass === totalPasses;
+  if (typeof rule === 'number' && Number.isFinite(rule)) {
+    return currentPass === rule;
+  }
+  return true;
+}
+
+/**
+ * Custom Voice Cue pass-trigger check: checks the current repeat iteration count
+ * (currentPass) exclusively for custom uploaded/recorded voice cue audio files.
+ * Works on any bar inside a repeated section without altering the regular beat count.
+ */
+export function shouldTriggerCustomVoiceCue(
+  step: TimelineBar | null | undefined,
+  fallbackRule?: LastBarCuePassRule
+): boolean {
+  if (!step?.bar?.customCueId) return false;
+  const explicitRule = step.bar.customCuePassRule ?? fallbackRule;
+  if (explicitRule === undefined || explicitRule === null) {
+    return shouldTriggerBarVoiceCueAndCount(step);
+  }
+  const currentPass = step.sectionPass ?? 1;
+  const totalPasses = step.sectionTotalPasses ?? 1;
+  if (explicitRule === 'all') return true;
+  if (explicitRule === 'first') return currentPass === 1;
+  if (explicitRule === 'last') return currentPass === totalPasses;
+  if (typeof explicitRule === 'number' && Number.isFinite(explicitRule)) {
+    return currentPass === explicitRule;
+  }
+  return true;
+}
+
+export function formatCustomCuePassBadge(rule?: LastBarCuePassRule): string | null {
+  if (!rule || rule === 'all') return null;
+  if (rule === 'first' || rule === 1) return '(1st pass)';
+  if (rule === 'last') return '(Last pass)';
+  if (typeof rule === 'number' && Number.isFinite(rule) && rule >= 1) {
+    return `(${formatPassOrdinal(rule)} pass)`;
+  }
+  return null;
 }
 
 export function getSectionTotalBars(
@@ -511,11 +552,15 @@ export function buildSongTimeline(
           if (loopSectionId && sectionId !== loopSectionId) {
             continue;
           }
-          const effectiveMeter = (safeBar.meter || safeSongMeter) as BarMeter;
+          const sectionBpm =
+            Number.isFinite(Number(section.bpm)) && Number(section.bpm) > 0
+              ? Number(section.bpm)
+              : null;
+          const effectiveMeter = (safeBar.meter || section.meter || safeSongMeter) as BarMeter;
           const effectiveBpm =
             Number.isFinite(Number(safeBar.tempo)) && Number(safeBar.tempo) > 0
               ? Number(safeBar.tempo)
-              : safeSongBpm;
+              : sectionBpm ?? safeSongBpm;
           timeline.push({
             globalBarIndex: timeline.length,
             displayBarNumber: barNumForStep,
@@ -535,8 +580,7 @@ export function buildSongTimeline(
             sectionTotalPasses: sectionPasses,
             isLastBarOfSection,
             lastBarCuePassRule: section.lastBarCuePassRule ?? 'all',
-            lastBarRepeatCue: section.lastBarRepeatCue || undefined,
-            lastBarRepeatCustomCueId: section.lastBarRepeatCustomCueId || undefined,
+            voiceCuePassRule: section.voiceCuePassRule,
             sectionMultiPad: section.multiPad,
             sectionSynth: section.synth,
             sectionArp: section.arp,
@@ -643,6 +687,14 @@ export function normalizeSection(raw: Partial<Section> | null | undefined, idx =
       ? b.beatChords.map((c) => (typeof c === 'string' ? c : ''))
       : undefined;
 
+    const rawPassRule = b.customCuePassRule;
+    const validPassRule: LastBarCuePassRule | undefined =
+      rawPassRule === 'all' || rawPassRule === 'first' || rawPassRule === 'last'
+        ? rawPassRule
+        : typeof rawPassRule === 'number' && Number.isFinite(rawPassRule) && rawPassRule >= 1
+        ? Math.round(rawPassRule)
+        : undefined;
+
     bars.push({
       ...b,
       id:
@@ -651,6 +703,7 @@ export function normalizeSection(raw: Partial<Section> | null | undefined, idx =
           : `bar-${idx}-${bIdx}-${Math.random().toString(36).slice(2, 6)}`,
       chord: typeof b.chord === 'string' && b.chord.trim() ? b.chord.trim() : '-',
       beatChords: cleanBeatChords,
+      ...(validPassRule !== undefined ? { customCuePassRule: validPassRule } : {}),
       tempo:
         Number.isFinite(parsedTempo) && parsedTempo >= 20 && parsedTempo <= 300
           ? parsedTempo
@@ -658,6 +711,12 @@ export function normalizeSection(raw: Partial<Section> | null | undefined, idx =
       repeat: Number.isFinite(parsedRepeat) && parsedRepeat >= 1 ? Math.round(parsedRepeat) : 1,
     });
   }
+
+  const parsedSectionBpm = safe.bpm !== undefined ? Number(safe.bpm) : NaN;
+  const validSectionBpm =
+    Number.isFinite(parsedSectionBpm) && parsedSectionBpm >= 20 && parsedSectionBpm <= 300
+      ? Math.round(parsedSectionBpm)
+      : undefined;
 
   return {
     ...safe,
@@ -667,6 +726,8 @@ export function normalizeSection(raw: Partial<Section> | null | undefined, idx =
         : `sec-${idx}-${Math.random().toString(36).slice(2, 6)}`,
     name: typeof safe.name === 'string' && safe.name.trim() ? safe.name.trim() : `Section ${idx + 1}`,
     bars,
+    ...(validSectionBpm !== undefined ? { bpm: validSectionBpm } : {}),
+    ...(safe.meter ? { meter: safe.meter } : {}),
   };
 }
 
@@ -799,20 +860,24 @@ export function sanitizeSongForLightweightJson(song: Song): Song {
         if (bar.beatUnit) cleanBar.beatUnit = bar.beatUnit;
         if (bar.cue) cleanBar.cue = bar.cue;
         if (bar.customCueId) cleanBar.customCueId = bar.customCueId;
+        if (bar.customCuePassRule !== undefined) {
+          cleanBar.customCuePassRule = bar.customCuePassRule;
+        }
         if (bar.voiceCountLocked) cleanBar.voiceCountLocked = bar.voiceCountLocked;
         if (bar.countingSystem) cleanBar.countingSystem = bar.countingSystem;
         if (bar.repeat && bar.repeat > 1) cleanBar.repeat = bar.repeat;
         return cleanBar;
       }),
       ...(sec.transpose !== undefined ? { transpose: sec.transpose } : {}),
+      ...(sec.bpm !== undefined ? { bpm: sec.bpm } : {}),
+      ...(sec.meter ? { meter: sec.meter } : {}),
       ...(sec.repeat !== undefined ? { repeat: sec.repeat } : {}),
       ...(sec.repeatCount !== undefined ? { repeatCount: sec.repeatCount } : {}),
       ...(sec.lastBarCuePassRule !== undefined
         ? { lastBarCuePassRule: sec.lastBarCuePassRule }
         : {}),
-      ...(sec.lastBarRepeatCue ? { lastBarRepeatCue: sec.lastBarRepeatCue } : {}),
-      ...(sec.lastBarRepeatCustomCueId
-        ? { lastBarRepeatCustomCueId: sec.lastBarRepeatCustomCueId }
+      ...(sec.voiceCuePassRule !== undefined
+        ? { voiceCuePassRule: sec.voiceCuePassRule }
         : {}),
       ...(sec.isReference !== undefined ? { isReference: sec.isReference } : {}),
       ...(sec.referenceTargetId ? { referenceTargetId: sec.referenceTargetId } : {}),
